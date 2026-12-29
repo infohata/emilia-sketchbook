@@ -1,6 +1,6 @@
 // Pointer Events carry pressure, tilt and barrel buttons; SDL mouse events do not.
 (function () {
-  const kindOf = (t) => t === 'pen' ? 1 : t === 'touch' ? 2 : 0;
+  const kindOf = (t) => t === 'pen' ? 1 : t === 'touch' ? 2 : t === 'mouse' ? 0 : 3;
   function send(e, phase, coalesced, predicted) {
     if (!Module._pen_on_event) return;
     const r = Module.canvas.getBoundingClientRect();
@@ -12,8 +12,10 @@
     const coal = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     const pred = e.getPredictedEvents ? e.getPredictedEvents() : [];
     const n = coal.length || 1, p = pred.length;
-    if (phase === 1 && coal.length) { for (const c of coal) send(c, 1, n, p); }
-    else send(e, phase, n, p);
+    if (phase === 1 && coal.length) {
+      for (let i = 0; i < coal.length; ++i)
+        send(coal[i], 1, i === coal.length - 1 ? n : 0, i === coal.length - 1 ? p : 0);
+    } else send(e, phase, n, p);
     if (e.cancelable) e.preventDefault();
   }
   window.attachPenBridge = function (canvas) {

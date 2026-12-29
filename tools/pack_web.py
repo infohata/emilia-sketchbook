@@ -12,7 +12,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
 RUNTIME = ("index.html", "index.js", "index.wasm", "index.data")
-SHELL = ("pen_bridge.js", "probe.js", "manifest.webmanifest", "notices.txt")
+SHELL = ("pen_bridge.js", "probe.js", "profile.js", "manifest.webmanifest", "notices.txt")
 
 
 def main() -> int:
@@ -41,6 +41,7 @@ def main() -> int:
         "index.data",
         "pen_bridge.js",
         "probe.js",
+        "profile.js",
         "manifest.webmanifest",
         "notices.txt",
         "icons/icon-192.png",

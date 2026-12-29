@@ -34,6 +34,22 @@ window.sketchProbe = function () {
     if (!c2d && ctx && 'colorSpace' in ctx) c2d = true;
   } catch (e) {}
   lines.push('canvas 2D colorSpace: ' + yn(c2d));
+  let mode = 'browser';
+  try {
+    if (matchMedia('(display-mode: standalone)').matches) mode = 'standalone';
+    else if (matchMedia('(display-mode: fullscreen)').matches) mode = 'fullscreen';
+    else if (matchMedia('(display-mode: minimal-ui)').matches) mode = 'minimal-ui';
+  } catch (e) {}
+  lines.push('display-mode: ' + mode);
+  let ua = navigator.userAgent || '';
+  try {
+    const data = navigator.userAgentData;
+    if (data) {
+      const brands = (data.brands || []).map((b) => b.brand + '/' + b.version).join(', ');
+      ua = (data.platform || '') + (data.mobile ? ' mobile' : '') + (brands ? ' | ' + brands : '') + ' | ' + ua;
+    }
+  } catch (e) {}
+  lines.push('ua: ' + ua);
   const text = lines.join('\n');
   if (Module.probe_on_text) Module.probe_on_text(text);
   else if (Module.ccall) Module.ccall('probe_on_text', null, ['string'], [text]);

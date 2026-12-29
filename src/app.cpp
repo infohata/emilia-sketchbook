@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,7 @@ bool stroking = false;
 const char* kind_name(PointerKind kind) {
     if (kind == PointerKind::pen) return "pen";
     if (kind == PointerKind::touch) return "touch";
+    if (kind == PointerKind::other) return "other";
     return "mouse";
 }
 
@@ -108,6 +110,7 @@ App::App(bool start_in_test) : test_mode_(start_in_test) {
     ImGui_ImplOpenGL3_Init("#version 130");
 #endif
     probe_run_web();
+    if (start_in_test) begin_step(0);
     ok_ = true;
 }
 
@@ -236,18 +239,171 @@ void App::draw_home() {
     ImGui::SetCursorPosX((vp->WorkSize.x - title_w) * 0.5f);
     ImGui::TextUnformatted(kAppName);
     ImGui::Dummy(ImVec2(0, 12));
-    const char* hint = "A quiet page for drawing. Brushes come later.";
+    const char* hint = "Let's set up your pen, then draw.";
     ImGui::SetCursorPosX((vp->WorkSize.x - ImGui::CalcTextSize(hint).x) * 0.5f);
     ImGui::TextUnformatted(hint);
     ImGui::Dummy(ImVec2(0, 28));
     const ImVec2 button(280, 64);
     ImGui::SetCursorPosX((vp->WorkSize.x - button.x) * 0.5f);
-    if (ImGui::Button("Pen test", button)) test_mode_ = true;
+    if (ImGui::Button("Set up my pen", button)) {
+        test_mode_ = true;
+        details_ = false;
+        begin_step(0);
+        pen_reset_stats();
+        pen_trace.clear();
+        touch_dots.clear();
+    }
     ImGui::Dummy(ImVec2(0, 24));
     const char* privacy = "Collects nothing. Sends nothing. Drawings stay on this device.";
     ImGui::SetCursorPosX((vp->WorkSize.x - ImGui::CalcTextSize(privacy).x) * 0.5f);
     ImGui::TextUnformatted(privacy);
     ImGui::End();
+}
+
+void App::begin_step(int step) {
+    step_ = step;
+    cheer_ = 0;
+    if (step == 5) touch_pen_pts_ = static_cast<int>(pen_trace.size());
+}
+
+void App::mark_pass() {
+    if (step_ >= 0 && step_ < 7 && result_[step_] == 0) {
+        result_[step_] = 1;
+        cheer_ = 1.6f;
+    }
+}
+
+void App::mark_skip() {
+    if (step_ >= 0 && step_ < 7 && result_[step_] == 0) result_[step_] = 2;
+    if (step_ < 6) begin_step(step_ + 1);
+    else step_ = 7;
+}
+
+bool App::step_passed() const {
+    const PenStats& s = pen_stats();
+    if (step_ == 0) return s.have_pressure && (s.max_pressure - s.min_pressure) >= 0.15f;
+    if (step_ == 1) return s.have_tilt && (s.max_tilt - s.min_tilt) >= 8.0f;
+    if (step_ == 2) return s.hover_moves >= 3;
+    if (step_ == 3) return s.barrel_seen;
+    if (step_ == 4) return s.eraser_seen;
+    if (step_ == 5) return s.seen_touch && static_cast<int>(pen_trace.size()) == touch_pen_pts_;
+    if (step_ == 6) return std::strstr(probe_text(), "WebGL2:") != nullptr;
+    return false;
+}
+
+void App::draw_mascot(ImDrawList* draw, float x, float y, bool happy) {
+    draw->AddCircleFilled(ImVec2(x, y), 28, IM_COL32(255, 214, 120, 255));
+    draw->AddCircleFilled(ImVec2(x - 9, y - 6), 4, IM_COL32(40, 36, 48, 255));
+    draw->AddCircleFilled(ImVec2(x + 9, y - 6), 4, IM_COL32(40, 36, 48, 255));
+    if (happy) draw->AddBezierCubic(ImVec2(x - 12, y + 6), ImVec2(x - 4, y + 16), ImVec2(x + 4, y + 16),
+                                    ImVec2(x + 12, y + 6), IM_COL32(40, 36, 48, 255), 2.5f);
+    else draw->AddLine(ImVec2(x - 10, y + 10), ImVec2(x + 10, y + 10), IM_COL32(40, 36, 48, 255), 2.5f);
+}
+
+void App::draw_confetti(ImDrawList* draw) {
+    if (cheer_ <= 0) return;
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    for (int i = 0; i < 28; ++i) {
+        const float t = 1.6f - cheer_;
+        const float px = vp->WorkPos.x + 40.0f + std::fmod(static_cast<float>(i * 97), vp->WorkSize.x - 80.0f);
+        const float py = vp->WorkPos.y + 30.0f + t * (80.0f + static_cast<float>((i * 37) % 220));
+        const ImU32 col = (i % 3 == 0) ? IM_COL32(232, 92, 112, 255)
+                         : (i % 3 == 1) ? IM_COL32(64, 168, 176, 255)
+                                        : IM_COL32(244, 188, 64, 255);
+        draw->AddRectFilled(ImVec2(px, py), ImVec2(px + 8, py + 12), col, 2);
+    }
+}
+
+void App::draw_details() {
+    const PenStats& s = pen_stats();
+    ImGui::Text("Events/s %.0f  peak %.0f  hover moves %d", static_cast<double>(pen_event_rate()),
+                static_cast<double>(s.peak_rate), s.hover_moves);
+    ImGui::Text("Pressure %.3f..%.3f  tilt %.1f..%.1f", static_cast<double>(s.min_pressure),
+                static_cast<double>(s.max_pressure), static_cast<double>(s.min_tilt),
+                static_cast<double>(s.max_tilt));
+    ImGui::Text("Buttons pen=%d touch=%d  barrel %s  eraser %s", s.buttons_or_pen, s.buttons_or_touch,
+                s.barrel_seen ? "yes" : "no", s.eraser_seen ? "yes" : "no");
+    ImGui::Text("Coalesced %d  predicted %d", s.coalesced_total, s.predicted_total);
+    char line[384];
+    format_event(line, sizeof(line), pen_last(PointerKind::pen));
+    ImGui::TextWrapped("Last pen: %s", line);
+    ImGui::TextWrapped("%s", probe_text());
+}
+
+void App::draw_wizard() {
+    static const char* titles[] = {
+        "Soft, then strong",
+        "Tip the pen",
+        "Float above the page",
+        "Side button",
+        "Eraser end",
+        "Finger tap",
+        "Screen check",
+    };
+    static const char* hints[] = {
+        "Draw a line. Press softly first, then press harder.",
+        "Keep drawing and lean the pen to the side.",
+        "Hold the pen just above the screen. Don't touch yet.",
+        "Hold the side button and tap or draw.",
+        "If your pen has an eraser end, flip it and touch the page.",
+        "Tap with a finger. Fingers make dots, not a pen line.",
+        "Looking at this screen's colours. Hang on a moment.",
+    };
+
+    if (result_[step_] == 0 && step_passed()) mark_pass();
+    if (cheer_ > 0) {
+        cheer_ -= ImGui::GetIO().DeltaTime;
+        if (cheer_ <= 0 && step_ < 6) begin_step(step_ + 1);
+        else if (cheer_ <= 0 && step_ == 6) step_ = 7;
+    }
+
+    ImGui::TextUnformatted("Let's set up your pen");
+    ImGui::Text("Step %d of 7", std::min(step_ + 1, 7));
+    ImGui::TextUnformatted(titles[step_]);
+    ImGui::TextWrapped("%s", hints[step_]);
+    if (result_[step_] == 1) ImGui::TextUnformatted("Yes! You did it.");
+    else if (result_[step_] == 2) ImGui::TextUnformatted("Skipped. That's okay.");
+    else ImGui::TextUnformatted("Try it on the page.");
+
+    if (step_ < 6 && result_[step_] == 0) {
+        if (ImGui::Button(step_ == 4 ? "Skip - my pen doesn't have this" : "Skip", ImVec2(280, 48)))
+            mark_skip();
+    }
+}
+
+void App::draw_summary() {
+    const PenStats& s = pen_stats();
+    static const char* names[] = {"Pressure", "Tilt", "Hover", "Side button", "Eraser", "Finger", "Screen"};
+    ImGui::TextUnformatted("Your pen is ready!");
+    for (int i = 0; i < 7; ++i) {
+        const char* mark = result_[i] == 1 ? "Yes" : result_[i] == 2 ? "Skip" : "No";
+        ImGui::Text("%s  %s", mark, names[i]);
+    }
+    ImGui::Text("Pressure %.3f .. %.3f", static_cast<double>(s.min_pressure), static_cast<double>(s.max_pressure));
+    ImGui::Text("Tilt %.1f .. %.1f", static_cast<double>(s.min_tilt), static_cast<double>(s.max_tilt));
+    ImGui::Text("Hover seen: %s   buttons: %d   eraser: %s", s.hover_moves > 0 ? "yes" : "no", s.buttons_or_pen,
+                s.eraser_seen ? "yes" : "no");
+    ImGui::TextWrapped("%s", probe_text());
+    ImGui::TextUnformatted("Send this screenshot to Dad");
+    if (!profile_saved_) save_profile();
+}
+
+void App::save_profile() {
+    const PenStats& s = pen_stats();
+    const char* eraser = result_[4] == 1 ? "yes" : result_[4] == 2 ? "skipped" : "no";
+    char json[384];
+    std::snprintf(json, sizeof(json),
+                  "{\"v\":1,\"pressureMin\":%.4f,\"pressureMax\":%.4f,\"tilt\":%s,\"hover\":%s,"
+                  "\"sideButton\":%s,\"eraser\":\"%s\",\"touch\":%s}",
+                  static_cast<double>(s.min_pressure), static_cast<double>(s.max_pressure),
+                  result_[1] == 1 ? "true" : "false", result_[2] == 1 ? "true" : "false",
+                  result_[3] == 1 ? "true" : "false", eraser, result_[5] == 1 ? "true" : "false");
+#ifdef __EMSCRIPTEN__
+    EM_ASM({
+        if (window.sketchSaveProfile) window.sketchSaveProfile(UTF8ToString($0));
+    }, json);
+#endif
+    profile_saved_ = true;
 }
 
 void App::draw_test() {
@@ -260,7 +416,7 @@ void App::draw_test() {
         const StrokePoint& a = pen_trace[i - 1];
         const StrokePoint& b = pen_trace[i];
         const float width = 2.0f + 18.0f * b.pressure;
-        draw->AddLine(ImVec2(a.x, a.y), ImVec2(b.x, b.y), IM_COL32(40, 70, 120, 255), width);
+        draw->AddLine(ImVec2(a.x, a.y), ImVec2(b.x, b.y), IM_COL32(18, 16, 22, 255), std::max(4.0f, width));
     }
     for (const TouchDot& d : touch_dots) {
         draw->AddCircleFilled(ImVec2(d.x, d.y), 7.0f, IM_COL32(200, 90, 70, 200));
@@ -269,49 +425,53 @@ void App::draw_test() {
         draw->AddCircle(ImVec2(hover_x_, hover_y_), 16.0f, IM_COL32(40, 140, 90, 255), 0, 2.5f);
         draw->AddCircleFilled(ImVec2(hover_x_, hover_y_), 3.0f, IM_COL32(40, 140, 90, 255));
     }
+    draw_confetti(draw);
+    draw_mascot(draw, vp->WorkPos.x + vp->WorkSize.x - 48, vp->WorkPos.y + 48, cheer_ > 0 || step_ == 7);
 
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 12, vp->WorkPos.y + 12), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x - 24, 0), ImGuiCond_Always);
-    ImGui::Begin("Pen test", nullptr,
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 10, vp->WorkPos.y + 10), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(std::min(step_ == 7 ? 720.0f : 420.0f, vp->WorkSize.x - 20), 0),
+                             ImGuiCond_Always);
+    ImGui::Begin("Pen setup", nullptr,
                  ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove);
-    if (ImGui::Button("Back", ImVec2(120, 48))) {
+    if (ImGui::Button("Home", ImVec2(90, 40))) {
         test_mode_ = false;
-        pen_trace.clear();
-        touch_dots.clear();
         stroking = false;
     }
     ImGui::SameLine();
-    if (ImGui::Button("Clear", ImVec2(120, 48))) {
+    if (ImGui::Button(details_ ? "Hide details" : "Details", ImVec2(130, 40))) details_ = !details_;
+    ImGui::SameLine();
+    if (ImGui::Button("Clear page", ImVec2(120, 40))) {
         pen_trace.clear();
         touch_dots.clear();
     }
-    ImGui::Text("Events/s: %.0f    total: %d", static_cast<double>(pen_event_rate()), pen_event_count());
-    ImGui::Text("Hover: %s  (%.0f, %.0f)", hovering_ ? "yes" : "no", static_cast<double>(hover_x_),
-                static_cast<double>(hover_y_));
-    ImGui::Text("Pen draws a pressure-width line. Touch is dots only.");
 
-    char line[384];
-    format_event(line, sizeof(line), pen_last(PointerKind::pen));
-    ImGui::TextWrapped("Last pen: %s", line);
-    format_event(line, sizeof(line), pen_last(PointerKind::touch));
-    ImGui::TextWrapped("Last touch: %s", line);
-    format_event(line, sizeof(line), pen_last(PointerKind::mouse));
-    ImGui::TextWrapped("Last mouse: %s", line);
-    ImGui::Separator();
-    ImGui::TextUnformatted("Display probe");
-    ImGui::TextWrapped("%s", probe_text());
+    if (step_ < 7) draw_wizard();
+    else draw_summary();
+    if (details_) {
+        ImGui::Separator();
+        draw_details();
+    }
     ImGui::End();
 
-    char pen_line[384], touch_line[384], mouse_line[384];
-    format_event(pen_line, sizeof(pen_line), pen_last(PointerKind::pen));
-    format_event(touch_line, sizeof(touch_line), pen_last(PointerKind::touch));
-    format_event(mouse_line, sizeof(mouse_line), pen_last(PointerKind::mouse));
+    const PenStats& s = pen_stats();
     std::snprintf(debug_, sizeof(debug_),
-                  "test=1 hover=%d hx=%.1f hy=%.1f rate=%.1f pen_pts=%zu touch_pts=%zu\npen %s\ntouch %s\nmouse "
-                  "%s\nprobe %s\n",
-                  hovering_ ? 1 : 0, static_cast<double>(hover_x_), static_cast<double>(hover_y_),
-                  static_cast<double>(pen_event_rate()), pen_trace.size(), touch_dots.size(), pen_line,
-                  touch_line, mouse_line, probe_text());
+                  "test=1 step=%d cheer=%.2f r0=%d r1=%d r2=%d r3=%d r4=%d r5=%d r6=%d "
+                  "hover_moves=%d pmin=%.3f pmax=%.3f tmin=%.1f tmax=%.1f barrel=%d eraser=%d "
+                  "buttons_pen=%d seen_touch=%d pen_pts=%zu touch_pts=%zu\nprobe %s\n",
+                  step_, static_cast<double>(cheer_), result_[0], result_[1], result_[2], result_[3],
+                  result_[4], result_[5], result_[6], s.hover_moves, static_cast<double>(s.min_pressure),
+                  static_cast<double>(s.max_pressure), static_cast<double>(s.min_tilt),
+                  static_cast<double>(s.max_tilt), s.barrel_seen ? 1 : 0, s.eraser_seen ? 1 : 0,
+                  s.buttons_or_pen, s.seen_touch ? 1 : 0, pen_trace.size(), touch_dots.size(), probe_text());
+#ifdef __EMSCRIPTEN__
+    if (profile_saved_) {
+        const int n = EM_ASM_INT({
+            const s = window.sketchLoadProfile ? window.sketchLoadProfile() : "";
+            return s.length;
+        });
+        std::snprintf(debug_ + std::strlen(debug_), sizeof(debug_) - std::strlen(debug_), "profile_len=%d\n", n);
+    }
+#endif
 }
 
 bool App::frame() {

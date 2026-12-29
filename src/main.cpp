@@ -21,12 +21,14 @@ namespace {
 App* g_app = nullptr;
 
 #ifdef __EMSCRIPTEN__
-bool url_wants_test() {
+bool url_wants_setup() {
     const int yes = EM_ASM_INT({
         try {
-            return new URLSearchParams(location.search).has('test') ? 1 : 0;
-        } catch (e) {
+            if (new URLSearchParams(location.search).has('test')) return 1;
+            if (window.sketchHasProfile && !window.sketchHasProfile()) return 1;
             return 0;
+        } catch (e) {
+            return 1;
         }
     });
     return yes != 0;
@@ -45,7 +47,7 @@ const char* sketch_debug() {
 
 #ifdef __EMSCRIPTEN__
 int main() try {
-    static App app(url_wants_test());
+    static App app(url_wants_setup());
     if (!app.ok()) throw std::runtime_error(std::string("No window: ") + SDL_GetError());
     g_app = &app;
     emscripten_set_main_loop([] { app.frame(); }, 0, false);
