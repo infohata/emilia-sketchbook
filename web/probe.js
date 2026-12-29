@@ -1,3 +1,8 @@
+window.sketchViewport = function () {
+  return 'viewport: ' + window.innerWidth + 'x' + window.innerHeight +
+    ' css  dpr ' + (window.devicePixelRatio || 1) +
+    '  screen ' + screen.width + 'x' + screen.height;
+};
 window.sketchProbe = function () {
   const yn = (v) => v ? 'yes' : 'no';
   const lines = [];

@@ -437,50 +437,79 @@ void App::draw_wizard() {
 void App::draw_summary() {
     const PenStats& s = pen_stats();
     static const char* names[] = {"Pressure", "Tilt", "Hover", "Side button", "Eraser", "Finger", "Screen"};
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
     const float width = ImGui::GetContentRegionAvail().x;
-    ImGui::SetWindowFontScale(1.45f);
+    const bool narrow = vp->WorkSize.x < 980.0f;
+    const int cols = narrow ? 4 : 7;
+    const float ui = std::clamp(vp->WorkSize.y / 720.0f, 0.78f, 1.0f);
+
+    ImGui::SetWindowFontScale(1.15f * ui);
     const char* ready = "Your pen is ready!";
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (width - ImGui::CalcTextSize(ready).x) * 0.5f);
     ImGui::TextUnformatted(ready);
-    ImGui::SetWindowFontScale(1.0f);
 
-    const float cell = width / 2.0f;
+    const float cell = width / static_cast<float>(cols);
     ImDrawList* icons = ImGui::GetWindowDrawList();
+    ImGui::SetWindowFontScale(0.78f * ui);
     for (int i = 0; i < 7; ++i) {
-        const int col = i % 2;
-        const int row = i / 2;
-        if (col == 0 && row > 0) ImGui::Dummy(ImVec2(0, 2));
+        const int col = i % cols;
         if (col != 0) ImGui::SameLine(col * cell);
         ImGui::BeginGroup();
         const ImVec2 p = ImGui::GetCursorScreenPos();
-        draw_mark(icons, p.x + cell * 0.5f, p.y + 16.0f, 14.0f, result_[i] == 0 ? 3 : result_[i]);
-        ImGui::Dummy(ImVec2(cell - 8.0f, 28));
+        draw_mark(icons, p.x + cell * 0.5f, p.y + 11.0f, 9.0f * ui, result_[i] == 0 ? 3 : result_[i]);
+        ImGui::Dummy(ImVec2(cell - 4.0f, 22.0f * ui));
         const float tw = ImGui::CalcTextSize(names[i]).x;
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (cell - tw) * 0.5f - 4.0f));
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (cell - tw) * 0.5f));
         ImGui::TextUnformatted(names[i]);
         ImGui::EndGroup();
     }
 
-    ImGui::Dummy(ImVec2(0, 6));
+    ImGui::SetWindowFontScale(0.9f * ui);
     ImGui::Text("Pressure %.2f to %.2f     Tilt %.0f to %.0f", static_cast<double>(s.min_pressure),
                 static_cast<double>(s.max_pressure), static_cast<double>(s.min_tilt),
                 static_cast<double>(s.max_tilt));
+#ifdef __EMSCRIPTEN__
+    char viewport[96] = "viewport: unavailable";
+    EM_ASM({
+        const text = window.sketchViewport ? window.sketchViewport() : 'viewport: unavailable';
+        stringToUTF8(text, $0, 96);
+    }, viewport);
+    ImGui::SetWindowFontScale(0.7f * ui);
+    ImGui::TextUnformatted(viewport);
+#endif
 
-    ImGui::SetWindowFontScale(0.62f);
+    char lines[16][160];
+    int line_count = 0;
+    const char* src = probe_text();
+    while (*src && line_count < 16) {
+        int n = 0;
+        while (src[n] && src[n] != '\n' && n < 159) {
+            lines[line_count][n] = src[n];
+            ++n;
+        }
+        lines[line_count][n] = 0;
+        ++line_count;
+        src += n;
+        if (*src == '\n') ++src;
+    }
+    ImGui::SetWindowFontScale(0.58f * ui);
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.38f, 0.36f, 0.40f, 1));
-    ImGui::TextWrapped("%s", probe_text());
+    const int rows = (line_count + 1) / 2;
+    ImGui::Columns(2, "probe", false);
+    for (int r = 0; r < rows; ++r) ImGui::TextWrapped("%s", lines[r]);
+    ImGui::NextColumn();
+    for (int r = rows; r < line_count; ++r) ImGui::TextWrapped("%s", lines[r]);
+    ImGui::Columns(1);
     ImGui::PopStyleColor();
-    ImGui::SetWindowFontScale(1.0f);
 
-    ImGui::Dummy(ImVec2(0, 4));
+    ImGui::SetWindowFontScale(1.05f * ui);
     const ImVec2 cam = ImGui::GetCursorScreenPos();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(ImVec2(cam.x + 4, cam.y + 8), ImVec2(cam.x + 36, cam.y + 30), IM_COL32(52, 140, 158, 255), 4);
-    dl->AddRectFilled(ImVec2(cam.x + 12, cam.y + 4), ImVec2(cam.x + 24, cam.y + 10), IM_COL32(52, 140, 158, 255), 2);
-    dl->AddCircleFilled(ImVec2(cam.x + 20, cam.y + 19), 6, IM_COL32(252, 248, 240, 255));
-    ImGui::Dummy(ImVec2(44, 34));
+    dl->AddRectFilled(ImVec2(cam.x + 2, cam.y + 6), ImVec2(cam.x + 26, cam.y + 22), IM_COL32(52, 140, 158, 255), 3);
+    dl->AddRectFilled(ImVec2(cam.x + 8, cam.y + 3), ImVec2(cam.x + 18, cam.y + 8), IM_COL32(52, 140, 158, 255), 2);
+    dl->AddCircleFilled(ImVec2(cam.x + 14, cam.y + 14), 4.5f, IM_COL32(252, 248, 240, 255));
+    ImGui::Dummy(ImVec2(32, 24));
     ImGui::SameLine();
-    ImGui::SetWindowFontScale(1.25f);
     ImGui::TextUnformatted("Send this screenshot to Dad");
     ImGui::SetWindowFontScale(1.0f);
     if (!profile_saved_) save_profile();
@@ -526,25 +555,26 @@ void App::draw_test() {
     draw_confetti(draw);
     draw_mascot(draw, vp->WorkPos.x + vp->WorkSize.x - 56, vp->WorkPos.y + 56, (cheer_ > 0 || step_ == 7) ? 1 : 0);
 
-    const float card_w = std::min(step_ == 7 ? 980.0f : 640.0f, vp->WorkSize.x - 32.0f);
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + 18.0f), ImGuiCond_Always,
-                            ImVec2(0.5f, 0.0f));
+    const float card_w = std::min(step_ == 7 ? vp->WorkSize.x - 24.0f : 640.0f, vp->WorkSize.x - 24.0f);
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + (step_ == 7 ? 8.0f : 18.0f)),
+                            ImGuiCond_Always, ImVec2(0.5f, 0.0f));
     ImGui::SetNextWindowSize(ImVec2(card_w, 0), ImGuiCond_Always);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, step_ == 7 ? ImVec2(22, 12) : ImVec2(28, 22));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, step_ == 7 ? ImVec2(14, 8) : ImVec2(28, 22));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 28);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 22);
     ImGui::Begin("Pen setup", nullptr,
                  ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
                      ImGuiWindowFlags_NoTitleBar);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 18);
-    if (ImGui::Button("Home", ImVec2(100, 40))) {
+    const float btn_h = step_ == 7 ? 32.0f : 40.0f;
+    if (ImGui::Button("Home", ImVec2(88, btn_h))) {
         test_mode_ = false;
         stroking = false;
     }
     ImGui::SameLine();
-    if (ImGui::Button(details_ ? "Hide details" : "Details", ImVec2(140, 40))) details_ = !details_;
+    if (ImGui::Button(details_ ? "Hide details" : "Details", ImVec2(120, btn_h))) details_ = !details_;
     ImGui::SameLine();
-    if (ImGui::Button("Clear page", ImVec2(140, 40))) {
+    if (ImGui::Button("Clear page", ImVec2(120, btn_h))) {
         pen_trace.clear();
         touch_dots.clear();
     }
