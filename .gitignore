@@ -1,0 +1,10 @@
+build/
+*.o
+*.a
+.cache/
+drawings/
+exports/
+*.sketch
+*.png
+!web/icons/*.png
+!web/preview.png

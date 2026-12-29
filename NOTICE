@@ -1,0 +1,21 @@
+Sketchbook (working name)
+Copyright infohata
+
+How to credit this project
+--------------------------
+When you share or adapt the program or its educational content, credit:
+
+  infohata / emilia-sketchbook
+  https://github.com/infohata/emilia-sketchbook
+
+The program source is under the Mozilla Public License 2.0 (see LICENSE).
+Original educational content in content/ (lessons, quizzes, art assets,
+scenarios) is under Creative Commons Attribution-NonCommercial-ShareAlike
+4.0 International (see content/LICENSE).
+
+Commercial use of that educational content is not granted by the CC licence.
+To use it commercially, contact the author through the GitHub repository
+and negotiate a separate agreement.
+
+Third-party libraries and fonts keep their own licences; see notices.txt
+in the web build.

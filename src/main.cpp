@@ -1,0 +1,78 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+#include "app.h"
+
+#include <SDL3/SDL.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <stdexcept>
+#include <string>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+#endif
+
+namespace {
+App* g_app = nullptr;
+
+#ifdef __EMSCRIPTEN__
+bool url_wants_test() {
+    const int yes = EM_ASM_INT({
+        try {
+            return new URLSearchParams(location.search).has('test') ? 1 : 0;
+        } catch (e) {
+            return 0;
+        }
+    });
+    return yes != 0;
+}
+#endif
+}  // namespace
+
+extern "C" {
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+const char* sketch_debug() {
+    return g_app ? g_app->debug_text() : "";
+}
+}
+
+#ifdef __EMSCRIPTEN__
+int main() try {
+    static App app(url_wants_test());
+    if (!app.ok()) throw std::runtime_error(std::string("No window: ") + SDL_GetError());
+    g_app = &app;
+    emscripten_set_main_loop([] { app.frame(); }, 0, false);
+    return 0;
+} catch (const std::exception& problem) {
+    std::fprintf(stderr, "%s\n", problem.what());
+    abort();
+}
+#else
+int main(int count, char** arguments) try {
+    bool test = false;
+    for (int i = 1; i < count; ++i)
+        if (std::strcmp(arguments[i], "--test") == 0) test = true;
+    App app(test);
+    if (!app.ok()) {
+        std::fprintf(stderr, "No window: %s\n", SDL_GetError());
+        return 1;
+    }
+    g_app = &app;
+    if (count > 2 && std::strcmp(arguments[1], "picture") == 0) {
+        for (int i = 0; i < 4; ++i) app.frame();
+        return 0;
+    }
+    while (app.frame()) {}
+    return 0;
+} catch (const std::exception& problem) {
+    std::fprintf(stderr, "%s\n", problem.what());
+    return 1;
+}
+#endif
