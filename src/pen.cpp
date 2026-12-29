@@ -53,7 +53,7 @@ void note_stats(const PenEvent& event) {
 
     buttons_or(event.pointer_type) |= event.buttons;
     if ((event.buttons & 32) != 0) stats.eraser_seen = true;
-    if ((event.buttons & 2) != 0) stats.barrel_seen = true;
+    if ((event.buttons & 2) != 0 || event.button == 2 || event.button == 5) stats.barrel_seen = true;
 
     const bool contact = event.phase == PenPhase::down ||
                          (event.phase == PenPhase::move && (event.buttons & 1) != 0);
@@ -68,8 +68,9 @@ void note_stats(const PenEvent& event) {
         }
     }
 
+    // Tip not pressed: Samsung hover may keep a barrel bit set, so only the tip bit matters.
     if (event.pointer_type == PointerKind::pen && event.phase == PenPhase::hover &&
-        event.buttons == 0) {
+        (event.buttons & 1) == 0) {
         ++stats.hover_moves;
         stats.last_hover_x = event.x;
         stats.last_hover_y = event.y;
@@ -134,7 +135,8 @@ void pen_reset_stats() { stats = PenStats{}; }
 extern "C" KEEP void pen_on_event(int pointer_type, int pointer_id, float x, float y,
                                   float pressure, float tilt_x, float tilt_y, float altitude,
                                   float azimuth, float twist, int buttons, float width,
-                                  float height, int coalesced, int predicted, int phase) {
+                                  float height, int coalesced, int predicted, int phase,
+                                  int button) {
     PenEvent event;
     event.pointer_type = static_cast<PointerKind>(pointer_type);
     event.pointer_id = pointer_id;
@@ -152,5 +154,6 @@ extern "C" KEEP void pen_on_event(int pointer_type, int pointer_id, float x, flo
     event.coalesced = coalesced;
     event.predicted = predicted;
     event.phase = static_cast<PenPhase>(phase);
+    event.button = button;
     pen_push(event);
 }

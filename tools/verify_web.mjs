@@ -151,28 +151,63 @@ try {
   await pen(cdp, 'mouseMoved', 600, 540, {button: 'left', buttons: 1, force: 0.25, tiltX: 4, tiltY: 2});
   await pen(cdp, 'mouseMoved', 700, 560, {button: 'left', buttons: 1, force: 0.85, tiltX: 5, tiltY: 2});
   await pen(cdp, 'mouseReleased', 700, 560, {button: 'left', buttons: 0, clickCount: 1, force: 0});
-  report.afterPressure = await waitDebug(cdp, (t) => /r0=1/.test(t), 'pressure pass');
+  report.afterPressure = await waitDebug(cdp, (t) => /r0=1/.test(t) && /strokes=1/.test(t), 'pressure pass');
   report.step1pass = await screenshot(cdp, 'wizard_step_pressure_pass.png');
   await waitDebug(cdp, (t) => /step=1/.test(t), 'tilt step');
 
   await pen(cdp, 'mousePressed', 540, 600, {button: 'left', buttons: 1, clickCount: 1, force: 0.5, tiltX: 2, tiltY: 1});
   await pen(cdp, 'mouseMoved', 640, 610, {button: 'left', buttons: 1, force: 0.5, tiltX: 28, tiltY: -12});
   await pen(cdp, 'mouseReleased', 640, 610, {button: 'left', buttons: 0, clickCount: 1});
-  report.afterTilt = await waitDebug(cdp, (t) => /r1=1/.test(t), 'tilt pass');
+  report.afterTilt = await waitDebug(cdp, (t) => /r1=1/.test(t) && /strokes=2/.test(t), 'tilt pass');
+  if (!/strokes=2/.test(report.afterTilt)) throw new Error('tilt stroke joined the first stroke: ' + report.afterTilt);
   await waitDebug(cdp, (t) => /step=2/.test(t), 'hover step');
+  report.hoverDebug = await waitDebug(cdp, (t) => /log=1/.test(t), 'hover raw log');
+  await cdp.send('Emulation.setDeviceMetricsOverride', {width: 823, height: 1142, deviceScaleFactor: 1.75, mobile: true});
+  await sleep(350);
+  report.log823 = await screenshot(cdp, 'raw_log_823x1142.png');
+  await cdp.send('Emulation.setDeviceMetricsOverride', {width: 1280, height: 640, deviceScaleFactor: 1, mobile: false});
+  await sleep(350);
+  report.log1280 = await screenshot(cdp, 'raw_log_1280x640.png');
+  await cdp.send('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
+  await sleep(250);
   report.stepHover = await screenshot(cdp, 'wizard_step_hover.png');
 
-  for (const [x, y] of [[500, 480], [560, 490], [620, 500], [680, 510]]) {
-    await pen(cdp, 'mouseMoved', x, y, {buttons: 0, force: 0, tiltX: 10, tiltY: -6});
-  }
+  const penId = await evalExpr(cdp, `(() => {
+    const text = window.sketchEventLog ? window.sketchEventLog() : '';
+    const match = [...text.matchAll(/pointer(?:down|move|up) pen id=(\\d+)/g)].pop();
+    return match ? Number(match[1]) : 1;
+  })()`);
+  await evalExpr(cdp, `(() => {
+    const c = document.getElementById('canvas');
+    const id = ${penId};
+    for (const [x, y] of [[500, 480], [560, 490], [620, 500], [680, 510]]) {
+      c.dispatchEvent(new PointerEvent('pointermove', {
+        bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: id,
+        clientX: x, clientY: y, buttons: 0, pressure: 0
+      }));
+    }
+    return true;
+  })()`);
   report.afterHover = await waitDebug(cdp, (t) => /r2=1/.test(t), 'hover pass');
+  report.eventLog = await evalExpr(cdp, `window.sketchEventLog ? window.sketchEventLog() : ''`);
+  if (!/pointermove/.test(report.eventLog)) throw new Error('raw log missing pointermove: ' + report.eventLog);
+  if (!/stroke pairs: down=\d+ up=\d+/.test(report.eventLog)) throw new Error('raw log missing down/up pairs: ' + report.eventLog);
   await waitDebug(cdp, (t) => /step=3/.test(t), 'barrel step');
+  report.barrelLog = await waitDebug(cdp, (t) => /log=1/.test(t), 'barrel raw log');
 
-  await pen(cdp, 'mouseMoved', 700, 530, {buttons: 2, force: 0, tiltX: 8, tiltY: -4});
-  await pen(cdp, 'mousePressed', 710, 540, {button: 'left', buttons: 3, clickCount: 1, force: 0.4});
-  await pen(cdp, 'mouseReleased', 710, 540, {button: 'left', buttons: 0, clickCount: 1});
+  await evalExpr(cdp, `(() => {
+    const c = document.getElementById('canvas');
+    c.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true, cancelable: true, pointerType: 'pen', pointerId: ${penId},
+      clientX: 700, clientY: 530, buttons: 0, button: 5, pressure: 0
+    }));
+    c.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, clientX: 710, clientY: 540, button: 2, buttons: 2
+    }));
+    return true;
+  })()`);
   report.afterBarrel = await waitDebug(cdp, (t) => /r3=1/.test(t) || /barrel=1/.test(t), 'barrel pass');
-  if (!/r3=1/.test(report.afterBarrel)) throw new Error('barrel buttons=2 did not pass: ' + report.afterBarrel);
+  if (!/r3=1/.test(report.afterBarrel)) throw new Error('side button contextmenu/button=5 did not pass: ' + report.afterBarrel);
   await waitDebug(cdp, (t) => /step=4/.test(t), 'eraser step');
 
   // Chrome CDP clamps pen buttons=32 to the tip bit, so also fire a page PointerEvent with buttons=32.
@@ -201,8 +236,51 @@ try {
   if (penPts !== penPtsAfter) throw new Error('touch drew a pen line');
 
   report.summaryDebug = await waitDebug(cdp, (t) => /step=7/.test(t), 'summary');
-  for (const [w, h, name] of [[1280, 640, 'summary_1280x640.png'], [1280, 800, 'summary_1280x800.png'], [800, 1100, 'summary_800x1100.png']]) {
-    await cdp.send('Emulation.setDeviceMetricsOverride', {width: w, height: h, deviceScaleFactor: 1, mobile: false});
+  const strokesBefore = Number((report.summaryDebug.match(/strokes=(\d+)/) || [])[1] || 0);
+  await evalExpr(cdp, `(() => {
+    const c = document.getElementById('canvas');
+    const fire = (type, x, y, buttons, pressure) => c.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 21,
+      clientX: x, clientY: y, buttons, pressure
+    }));
+    fire('pointerdown', 180, 700, 1, 0.6);
+    fire('pointermove', 260, 700, 1, 0.6);
+    fire('pointerup', 260, 700, 0, 0);
+    fire('pointerdown', 420, 700, 1, 0.6);
+    fire('pointermove', 500, 700, 1, 0.6);
+    fire('pointerup', 500, 700, 0, 0);
+    return true;
+  })()`);
+  report.afterTwoStrokes = await waitDebug(cdp, (t) => {
+    const n = Number((t.match(/strokes=(\d+)/) || [])[1] || 0);
+    return n === strokesBefore + 2;
+  }, 'two separate strokes');
+  await evalExpr(cdp, `(() => {
+    const c = document.getElementById('canvas');
+    const fire = (type, x, y, buttons, pressure) => c.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 11,
+      clientX: x, clientY: y, buttons, pressure
+    }));
+    fire('pointerdown', 180, 740, 1, 0.5);
+    fire('pointermove', 250, 740, 1, 0.5);
+    fire('pointerdown', 420, 740, 1, 0.5);
+    fire('pointermove', 500, 740, 1, 0.5);
+    fire('pointerup', 500, 740, 0, 0);
+    return true;
+  })()`);
+  report.afterMissingUp = await waitDebug(cdp, (t) => {
+    const n = Number((t.match(/strokes=(\d+)/) || [])[1] || 0);
+    return n === strokesBefore + 4;
+  }, 'missing pointerup still splits strokes');
+  report.strokeLog = await evalExpr(cdp, `window.sketchEventLog ? window.sketchEventLog() : ''`);
+  if (!/stroke pairs:/.test(report.strokeLog)) throw new Error('stroke pair log missing');
+  for (const [w, h, dpr, mobile, name] of [
+    [823, 1142, 1.75, true, 'summary_823x1142.png'],
+    [1280, 640, 1, false, 'summary_1280x640.png'],
+    [1280, 800, 1, false, 'summary_1280x800.png'],
+    [800, 1100, 1, false, 'summary_800x1100.png'],
+  ]) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {width: w, height: h, deviceScaleFactor: dpr, mobile});
     await sleep(350);
     report[name] = await screenshot(cdp, name);
   }
@@ -220,6 +298,10 @@ try {
     finger: /r5=1/.test(report.summaryDebug),
     screen: /r6=1/.test(report.summaryDebug),
     ua: /ua:/.test(report.summaryDebug),
+    uaData: /ua-data:/.test(report.summaryDebug),
+    log: /pointermove/.test(report.eventLog || ''),
+    strokes: /strokes=/.test(report.afterTwoStrokes || '') && /strokes=/.test(report.afterMissingUp || ''),
+    pairs: /stroke pairs:/.test(report.strokeLog || ''),
     mode: /display-mode:/.test(report.summaryDebug),
     profile: !!(report.profile && report.profile.includes('"v":1') && report.profile.includes('"pressureMax"')),
     homeAfter: /test=0/.test(report.afterSave),

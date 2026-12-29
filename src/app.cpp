@@ -38,9 +38,39 @@ struct TouchDot {
     float y;
 };
 
-std::vector<StrokePoint> pen_trace;
+std::vector<std::vector<StrokePoint>> pen_strokes;
 std::vector<TouchDot> touch_dots;
 bool stroking = false;
+int stroke_pointer_id = -1;
+Uint64 last_contact_ms = 0;
+constexpr Uint64 kStrokeGapMs = 800;
+
+std::size_t pen_point_count() {
+    std::size_t n = 0;
+    for (const auto& stroke : pen_strokes) n += stroke.size();
+    return n;
+}
+
+void end_stroke() {
+    stroking = false;
+    stroke_pointer_id = -1;
+}
+
+void start_stroke(const PenEvent& e, Uint64 now_ms) {
+    end_stroke();
+    pen_strokes.push_back({{e.x, e.y, std::max(0.05f, e.pressure)}});
+    stroking = true;
+    stroke_pointer_id = e.pointer_id;
+    last_contact_ms = now_ms;
+}
+
+void trim_strokes() {
+    std::size_t n = pen_point_count();
+    while (n > 4000 && !pen_strokes.empty()) {
+        n -= pen_strokes.front().size();
+        pen_strokes.erase(pen_strokes.begin());
+    }
+}
 
 const char* kind_name(PointerKind kind) {
     if (kind == PointerKind::pen) return "pen";
@@ -52,10 +82,24 @@ const char* kind_name(PointerKind kind) {
 void format_event(char* out, int out_size, const PenEvent& e) {
     std::snprintf(out, static_cast<std::size_t>(out_size),
                   "%s id=%d phase=%d xy=%.1f,%.1f p=%.3f tilt=%.1f,%.1f alt=%.3f az=%.3f "
-                  "twist=%.1f buttons=%d size=%.1fx%.1f coal=%d pred=%d",
+                  "twist=%.1f buttons=%d button=%d size=%.1fx%.1f coal=%d pred=%d",
                   kind_name(e.pointer_type), e.pointer_id, static_cast<int>(e.phase), e.x, e.y,
                   e.pressure, e.tilt_x, e.tilt_y, e.altitude, e.azimuth, e.twist, e.buttons,
-                  e.width, e.height, e.coalesced, e.predicted);
+                  e.button, e.width, e.height, e.coalesced, e.predicted);
+}
+
+void wrap_breaks(char* out, int out_size, const char* in) {
+    int o = 0;
+    for (int i = 0; in[i] && o + 2 < out_size; ++i) {
+        const char ch = in[i];
+        out[o++] = ch;
+        const char next = in[i + 1];
+        if ((ch == '/' || ch == ';' || ch == ')' || ch == ',' || ch == '|') && next && next != ' ' &&
+            o + 1 < out_size) {
+            out[o++] = ' ';
+        }
+    }
+    out[o] = 0;
 }
 }  // namespace
 
@@ -134,18 +178,45 @@ void App::apply_theme() {
     style.FrameRounding = 14;
     style.GrabRounding = 12;
     style.WindowPadding = ImVec2(20, 18);
-    style.FramePadding = ImVec2(18, 14);
+    style.FramePadding = ImVec2(16, 8);
     style.ItemSpacing = ImVec2(14, 12);
     style.TouchExtraPadding = ImVec2(6, 6);
+    style.ButtonTextAlign = ImVec2(0.5f, 0.5f);
     style.FontSizeBase = 22;
     style.ScaleAllSizes(scale);
     style.FontScaleDpi = scale;
     ImVec4* c = style.Colors;
     c[ImGuiCol_WindowBg] = ImVec4(0.98f, 0.96f, 0.93f, 0.94f);
-    c[ImGuiCol_Button] = ImVec4(0.20f, 0.55f, 0.62f, 1);
-    c[ImGuiCol_ButtonHovered] = ImVec4(0.24f, 0.62f, 0.70f, 1);
-    c[ImGuiCol_ButtonActive] = ImVec4(0.16f, 0.46f, 0.54f, 1);
+    c[ImGuiCol_Button] = ImVec4(0.14f, 0.36f, 0.44f, 1);
+    c[ImGuiCol_ButtonHovered] = ImVec4(0.18f, 0.44f, 0.52f, 1);
+    c[ImGuiCol_ButtonActive] = ImVec4(0.10f, 0.28f, 0.36f, 1);
     c[ImGuiCol_Text] = ImVec4(0.18f, 0.16f, 0.20f, 1);
+}
+
+bool App::dark_button(const char* label, float width, float height) {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14f, 0.36f, 0.44f, 1));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.44f, 0.52f, 1));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.10f, 0.28f, 0.36f, 1));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.98f, 0.97f, 0.94f, 1));
+    const float pad_y = std::max(2.0f, (height - ImGui::GetFontSize()) * 0.5f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, pad_y));
+    const bool pressed = ImGui::Button(label, ImVec2(width, height));
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(4);
+    return pressed;
+}
+
+bool App::light_button(const char* label, float width, float height) {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.96f, 0.93f, 0.86f, 1));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.99f, 0.97f, 0.92f, 1));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.90f, 0.86f, 0.78f, 1));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.16f, 0.14f, 0.18f, 1));
+    const float pad_y = std::max(2.0f, (height - ImGui::GetFontSize()) * 0.5f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, pad_y));
+    const bool pressed = ImGui::Button(label, ImVec2(width, height));
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(4);
+    return pressed;
 }
 
 void App::handle_sdl_pen(const void* raw) {
@@ -202,21 +273,35 @@ void App::consume_pen() {
     while (pen_pop(e)) {
         ++n;
         if (e.pointer_type == PointerKind::pen) {
+            const Uint64 now_ms = SDL_GetTicks();
             if (e.phase == PenPhase::hover) {
                 hovering_ = true;
                 hover_x_ = e.x;
                 hover_y_ = e.y;
+                end_stroke();
             } else if (e.phase == PenPhase::leave || e.phase == PenPhase::up) {
                 hovering_ = e.phase != PenPhase::leave;
-                stroking = false;
-            }
-            if (e.phase == PenPhase::down) {
-                stroking = true;
+                end_stroke();
+            } else if (e.phase == PenPhase::down) {
                 hovering_ = false;
-                pen_trace.push_back({e.x, e.y, std::max(0.05f, e.pressure)});
-            } else if (e.phase == PenPhase::move && stroking) {
-                hovering_ = false;
-                pen_trace.push_back({e.x, e.y, std::max(0.05f, e.pressure)});
+                start_stroke(e, now_ms);
+            } else if (e.phase == PenPhase::move) {
+                const bool contact = (e.buttons & 1) != 0 && e.pressure > 0.0f;
+                if (!contact) {
+                    end_stroke();
+                    hovering_ = true;
+                    hover_x_ = e.x;
+                    hover_y_ = e.y;
+                } else if (!stroking || e.pointer_id != stroke_pointer_id ||
+                           (last_contact_ms != 0 && now_ms - last_contact_ms > kStrokeGapMs)) {
+                    // Missing pointerup, a new pointer, or a long pause starts a new polyline.
+                    hovering_ = false;
+                    start_stroke(e, now_ms);
+                } else {
+                    hovering_ = false;
+                    pen_strokes.back().push_back({e.x, e.y, std::max(0.05f, e.pressure)});
+                    last_contact_ms = now_ms;
+                }
             }
         } else if (e.pointer_type == PointerKind::touch &&
                    (e.phase == PenPhase::down || e.phase == PenPhase::move)) {
@@ -224,7 +309,7 @@ void App::consume_pen() {
         }
     }
     pen_note_frame_events(n);
-    if (pen_trace.size() > 4000) pen_trace.erase(pen_trace.begin(), pen_trace.begin() + 1000);
+    trim_strokes();
     if (touch_dots.size() > 400) touch_dots.erase(touch_dots.begin(), touch_dots.begin() + 100);
 }
 
@@ -245,12 +330,13 @@ void App::draw_home() {
     ImGui::Dummy(ImVec2(0, 28));
     const ImVec2 button(280, 64);
     ImGui::SetCursorPosX((vp->WorkSize.x - button.x) * 0.5f);
-    if (ImGui::Button("Set up my pen", button)) {
+    if (dark_button("Set up my pen", button.x, button.y)) {
         test_mode_ = true;
         details_ = false;
         begin_step(0);
         pen_reset_stats();
-        pen_trace.clear();
+        pen_strokes.clear();
+        end_stroke();
         touch_dots.clear();
     }
     ImGui::Dummy(ImVec2(0, 24));
@@ -263,7 +349,8 @@ void App::draw_home() {
 void App::begin_step(int step) {
     step_ = step;
     cheer_ = 0;
-    if (step == 5) touch_pen_pts_ = static_cast<int>(pen_trace.size());
+    log_open_ = (step == 2 || step == 3);
+    if (step == 5) touch_pen_pts_ = static_cast<int>(pen_point_count());
 }
 
 void App::mark_pass() {
@@ -276,7 +363,10 @@ void App::mark_pass() {
 void App::mark_skip() {
     if (step_ >= 0 && step_ < 7 && result_[step_] == 0) result_[step_] = 2;
     if (step_ < 6) begin_step(step_ + 1);
-    else step_ = 7;
+    else {
+        step_ = 7;
+        log_open_ = false;
+    }
 }
 
 bool App::step_passed() const {
@@ -286,7 +376,7 @@ bool App::step_passed() const {
     if (step_ == 2) return s.hover_moves >= 3;
     if (step_ == 3) return s.barrel_seen;
     if (step_ == 4) return s.eraser_seen;
-    if (step_ == 5) return s.seen_touch && static_cast<int>(pen_trace.size()) == touch_pen_pts_;
+    if (step_ == 5) return s.seen_touch && static_cast<int>(pen_point_count()) == touch_pen_pts_;
     if (step_ == 6) return std::strstr(probe_text(), "WebGL2:") != nullptr;
     return false;
 }
@@ -341,6 +431,53 @@ void App::draw_confetti(ImDrawList* draw) {
     }
 }
 
+void App::draw_event_log() {
+    char event_log[4096];
+#ifdef __EMSCRIPTEN__
+    EM_ASM({
+        const text = window.sketchEventLog ? window.sketchEventLog() : 'event log: unavailable';
+        stringToUTF8(text, $0, 4096);
+    }, event_log);
+#else
+    std::snprintf(event_log, sizeof(event_log), "event log: available in the tablet browser");
+#endif
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const float log_h = vp->WorkSize.y < 700.0f ? 112.0f : 156.0f;
+    ImGui::SetWindowFontScale(0.62f);
+    ImGui::TextUnformatted("Raw events (window, capture)");
+    const char* src = event_log;
+    if (std::strncmp(src, "stroke pairs:", 13) == 0) {
+        char pairs[160];
+        int n = 0;
+        while (src[n] && src[n] != '\n' && n < 159) {
+            pairs[n] = src[n];
+            ++n;
+        }
+        pairs[n] = 0;
+        ImGui::TextWrapped("%s", pairs);
+        src += n;
+        if (*src == '\n') ++src;
+    }
+    ImGui::BeginChild("event-log", ImVec2(0, log_h), ImGuiChildFlags_Borders);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x);
+    while (*src) {
+        char line[192];
+        int n = 0;
+        while (src[n] && src[n] != '\n' && n < 191) {
+            line[n] = src[n];
+            ++n;
+        }
+        line[n] = 0;
+        ImGui::TextWrapped("%s", line);
+        src += n;
+        if (*src == '\n') ++src;
+    }
+    ImGui::PopTextWrapPos();
+    if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4.0f) ImGui::SetScrollHereY(1.0f);
+    ImGui::EndChild();
+    ImGui::SetWindowFontScale(1.0f);
+}
+
 void App::draw_details() {
     const PenStats& s = pen_stats();
     ImGui::Text("Events/s %.0f  peak %.0f  hover moves %d", static_cast<double>(pen_event_rate()),
@@ -355,6 +492,7 @@ void App::draw_details() {
     format_event(line, sizeof(line), pen_last(PointerKind::pen));
     ImGui::TextWrapped("Last pen: %s", line);
     ImGui::TextWrapped("%s", probe_text());
+    if (dark_button(log_open_ ? "Hide event log" : "Event log", 180, 36)) log_open_ = !log_open_;
 }
 
 void App::draw_wizard() {
@@ -381,7 +519,10 @@ void App::draw_wizard() {
     if (cheer_ > 0) {
         cheer_ -= ImGui::GetIO().DeltaTime;
         if (cheer_ <= 0 && step_ < 6) begin_step(step_ + 1);
-        else if (cheer_ <= 0 && step_ == 6) step_ = 7;
+        else if (cheer_ <= 0 && step_ == 6) {
+            step_ = 7;
+            log_open_ = false;
+        }
     }
 
     ImGui::SetWindowFontScale(1.15f);
@@ -428,7 +569,7 @@ void App::draw_wizard() {
         const float skip_w = std::min(width, 420.0f);
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (width - skip_w) * 0.5f);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 28);
-        if (ImGui::Button(skip, ImVec2(skip_w, 56))) mark_skip();
+        if (light_button(skip, skip_w, 56)) mark_skip();
         ImGui::PopStyleVar();
     }
     ImGui::SetWindowFontScale(1.0f);
@@ -478,28 +619,46 @@ void App::draw_summary() {
     ImGui::TextUnformatted(viewport);
 #endif
 
-    char lines[16][160];
+    char lines[24][320];
     int line_count = 0;
     const char* src = probe_text();
-    while (*src && line_count < 16) {
+    while (*src && line_count < 24) {
         int n = 0;
-        while (src[n] && src[n] != '\n' && n < 159) {
+        while (src[n] && src[n] != '\n' && n < 319) {
             lines[line_count][n] = src[n];
             ++n;
         }
         lines[line_count][n] = 0;
         ++line_count;
         src += n;
+        while (*src && *src != '\n') ++src;
         if (*src == '\n') ++src;
     }
     ImGui::SetWindowFontScale(0.58f * ui);
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.38f, 0.36f, 0.40f, 1));
-    const int rows = (line_count + 1) / 2;
+    int probe_count = 0;
+    char ua_data[320] = "";
+    char ua_line[640] = "";
+    for (int i = 0; i < line_count; ++i) {
+        if (std::strncmp(lines[i], "ua-data:", 8) == 0) {
+            wrap_breaks(ua_data, sizeof(ua_data), lines[i]);
+        } else if (std::strncmp(lines[i], "ua:", 3) == 0) {
+            wrap_breaks(ua_line, sizeof(ua_line), lines[i]);
+        } else {
+            if (probe_count != i) std::memcpy(lines[probe_count], lines[i], sizeof(lines[i]));
+            ++probe_count;
+        }
+    }
+    const int rows = (probe_count + 1) / 2;
     ImGui::Columns(2, "probe", false);
     for (int r = 0; r < rows; ++r) ImGui::TextWrapped("%s", lines[r]);
     ImGui::NextColumn();
-    for (int r = rows; r < line_count; ++r) ImGui::TextWrapped("%s", lines[r]);
+    for (int r = rows; r < probe_count; ++r) ImGui::TextWrapped("%s", lines[r]);
     ImGui::Columns(1);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+    if (ua_data[0]) ImGui::TextWrapped("%s", ua_data);
+    if (ua_line[0]) ImGui::TextWrapped("%s", ua_line);
+    ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
 
     ImGui::SetWindowFontScale(1.05f * ui);
@@ -539,11 +698,19 @@ void App::draw_test() {
     draw->AddRectFilled(vp->WorkPos, ImVec2(vp->WorkPos.x + vp->WorkSize.x, vp->WorkPos.y + vp->WorkSize.y),
                         IM_COL32(252, 248, 240, 255));
 
-    for (std::size_t i = 1; i < pen_trace.size(); ++i) {
-        const StrokePoint& a = pen_trace[i - 1];
-        const StrokePoint& b = pen_trace[i];
-        const float width = 2.0f + 18.0f * b.pressure;
-        draw->AddLine(ImVec2(a.x, a.y), ImVec2(b.x, b.y), IM_COL32(18, 16, 22, 255), std::max(4.0f, width));
+    for (const auto& stroke : pen_strokes) {
+        if (stroke.size() == 1) {
+            const float width = 2.0f + 18.0f * stroke[0].pressure;
+            draw->AddCircleFilled(ImVec2(stroke[0].x, stroke[0].y), std::max(2.0f, width * 0.5f),
+                                  IM_COL32(18, 16, 22, 255));
+            continue;
+        }
+        for (std::size_t i = 1; i < stroke.size(); ++i) {
+            const StrokePoint& a = stroke[i - 1];
+            const StrokePoint& b = stroke[i];
+            const float width = 2.0f + 18.0f * b.pressure;
+            draw->AddLine(ImVec2(a.x, a.y), ImVec2(b.x, b.y), IM_COL32(18, 16, 22, 255), std::max(4.0f, width));
+        }
     }
     for (const TouchDot& d : touch_dots) {
         draw->AddCircleFilled(ImVec2(d.x, d.y), 7.0f, IM_COL32(200, 90, 70, 200));
@@ -555,27 +722,30 @@ void App::draw_test() {
     draw_confetti(draw);
     draw_mascot(draw, vp->WorkPos.x + vp->WorkSize.x - 56, vp->WorkPos.y + 56, (cheer_ > 0 || step_ == 7) ? 1 : 0);
 
-    const float card_w = std::min(step_ == 7 ? vp->WorkSize.x - 24.0f : 640.0f, vp->WorkSize.x - 24.0f);
+    const float want_w = step_ == 7 ? vp->WorkSize.x - 24.0f : (log_open_ ? 720.0f : 640.0f);
+    const float card_w = std::min(want_w, vp->WorkSize.x - 24.0f);
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + (step_ == 7 ? 8.0f : 18.0f)),
                             ImGuiCond_Always, ImVec2(0.5f, 0.0f));
-    ImGui::SetNextWindowSize(ImVec2(card_w, 0), ImGuiCond_Always);
+    if (log_open_) ImGui::SetNextWindowSize(ImVec2(card_w, vp->WorkSize.y - 28.0f), ImGuiCond_Always);
+    else ImGui::SetNextWindowSize(ImVec2(card_w, 0), ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, step_ == 7 ? ImVec2(14, 8) : ImVec2(28, 22));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 28);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 22);
-    ImGui::Begin("Pen setup", nullptr,
-                 ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
-                     ImGuiWindowFlags_NoTitleBar);
+    ImGuiWindowFlags card_flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar;
+    if (!log_open_) card_flags |= ImGuiWindowFlags_AlwaysAutoResize;
+    ImGui::Begin("Pen setup", nullptr, card_flags);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 18);
     const float btn_h = step_ == 7 ? 32.0f : 40.0f;
-    if (ImGui::Button("Home", ImVec2(88, btn_h))) {
+    if (dark_button("Home", 88, btn_h)) {
         test_mode_ = false;
         stroking = false;
     }
     ImGui::SameLine();
-    if (ImGui::Button(details_ ? "Hide details" : "Details", ImVec2(120, btn_h))) details_ = !details_;
+    if (dark_button(details_ ? "Hide details" : "Details", 140, btn_h)) details_ = !details_;
     ImGui::SameLine();
-    if (ImGui::Button("Clear page", ImVec2(120, btn_h))) {
-        pen_trace.clear();
+    if (dark_button("Clear page", 120, btn_h)) {
+        pen_strokes.clear();
+        end_stroke();
         touch_dots.clear();
     }
     ImGui::PopStyleVar();
@@ -586,6 +756,10 @@ void App::draw_test() {
         ImGui::Separator();
         draw_details();
     }
+    if (log_open_) {
+        ImGui::Separator();
+        draw_event_log();
+    }
     ImGui::End();
     ImGui::PopStyleVar(3);
 
@@ -593,12 +767,13 @@ void App::draw_test() {
     std::snprintf(debug_, sizeof(debug_),
                   "test=1 step=%d cheer=%.2f r0=%d r1=%d r2=%d r3=%d r4=%d r5=%d r6=%d "
                   "hover_moves=%d pmin=%.3f pmax=%.3f tmin=%.1f tmax=%.1f barrel=%d eraser=%d "
-                  "buttons_pen=%d seen_touch=%d pen_pts=%zu touch_pts=%zu\nprobe %s\n",
+                  "buttons_pen=%d seen_touch=%d pen_pts=%zu strokes=%zu touch_pts=%zu log=%d\nprobe %s\n",
                   step_, static_cast<double>(cheer_), result_[0], result_[1], result_[2], result_[3],
                   result_[4], result_[5], result_[6], s.hover_moves, static_cast<double>(s.min_pressure),
                   static_cast<double>(s.max_pressure), static_cast<double>(s.min_tilt),
                   static_cast<double>(s.max_tilt), s.barrel_seen ? 1 : 0, s.eraser_seen ? 1 : 0,
-                  s.buttons_or_pen, s.seen_touch ? 1 : 0, pen_trace.size(), touch_dots.size(), probe_text());
+                  s.buttons_or_pen, s.seen_touch ? 1 : 0, pen_point_count(), pen_strokes.size(),
+                  touch_dots.size(), log_open_ ? 1 : 0, probe_text());
 #ifdef __EMSCRIPTEN__
     if (profile_saved_) {
         const int n = EM_ASM_INT({
