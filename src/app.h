@@ -26,11 +26,14 @@ private:
     void draw_home();
     void draw_test();
     void draw_details();
+    void draw_event_log();
     void draw_wizard();
     void draw_summary();
     void draw_mascot(ImDrawList* draw, float x, float y, int mood);
     void draw_confetti(ImDrawList* draw);
     void draw_mark(ImDrawList* draw, float x, float y, float size, int result);
+    bool dark_button(const char* label, float width, float height);
+    bool light_button(const char* label, float width, float height);
     void consume_pen();
     void begin_step(int step);
     void mark_pass();
@@ -46,10 +49,11 @@ private:
     float hover_x_ = 0;
     float hover_y_ = 0;
     bool details_ = false;
+    bool log_open_ = false;
     int step_ = 0;
     int result_[7]{};  // 0 open, 1 pass, 2 skip
     float cheer_ = 0;
     int touch_pen_pts_ = 0;
     bool profile_saved_ = false;
-    char debug_[4096]{};
+    char debug_[8192]{};
 };

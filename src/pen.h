@@ -27,6 +27,7 @@ struct PenEvent {
     int coalesced = 1;
     int predicted = 0;
     PenPhase phase = PenPhase::move;
+    int button = -1;
 };
 
 struct PenStats {
@@ -74,7 +75,7 @@ extern "C" {
 void pen_on_event(int pointer_type, int pointer_id, float x, float y, float pressure,
                   float tilt_x, float tilt_y, float altitude, float azimuth, float twist,
                   int buttons, float width, float height, int coalesced, int predicted,
-                  int phase);
+                  int phase, int button);
 #ifdef __cplusplus
 }
 #endif
