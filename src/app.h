@@ -7,6 +7,7 @@
 struct SDL_Window;
 struct SDL_GLContextState;
 using SDL_GLContext = SDL_GLContextState*;
+struct ImDrawList;
 
 class App {
 public:
@@ -24,7 +25,18 @@ private:
     void handle_sdl_pen(const void* event);
     void draw_home();
     void draw_test();
+    void draw_details();
+    void draw_wizard();
+    void draw_summary();
+    void draw_mascot(ImDrawList* draw, float x, float y, int mood);
+    void draw_confetti(ImDrawList* draw);
+    void draw_mark(ImDrawList* draw, float x, float y, float size, int result);
     void consume_pen();
+    void begin_step(int step);
+    void mark_pass();
+    void mark_skip();
+    bool step_passed() const;
+    void save_profile();
 
     SDL_Window* window_ = nullptr;
     SDL_GLContext gl_ = nullptr;
@@ -33,5 +45,11 @@ private:
     bool hovering_ = false;
     float hover_x_ = 0;
     float hover_y_ = 0;
-    char debug_[2048]{};
+    bool details_ = false;
+    int step_ = 0;
+    int result_[7]{};  // 0 open, 1 pass, 2 skip
+    float cheer_ = 0;
+    int touch_pen_pts_ = 0;
+    bool profile_saved_ = false;
+    char debug_[4096]{};
 };

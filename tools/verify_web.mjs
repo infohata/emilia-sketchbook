@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Drive the packed web build in headless Chrome through the DevTools protocol.
+// Drive the pen adventure in headless Chrome through the DevTools protocol.
 import {spawn} from 'node:child_process';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
@@ -91,12 +91,21 @@ async function waitReady(cdp) {
     if (ready) return;
     await sleep(150);
   }
-  const html = await evalExpr(cdp, 'document.body.innerText');
-  throw new Error('app did not start: ' + html);
+  throw new Error('app did not start');
 }
 
 function debugText(cdp) {
   return evalExpr(cdp, `Module.UTF8ToString(Module._sketch_debug())`);
+}
+
+async function waitDebug(cdp, pred, label) {
+  let last = '';
+  for (let i = 0; i < 40; ++i) {
+    last = await debugText(cdp);
+    if (pred(last)) return last;
+    await sleep(150);
+  }
+  throw new Error(label + ' not reached: ' + last);
 }
 
 async function pen(cdp, type, x, y, extra = {}) {
@@ -119,14 +128,8 @@ const httpPort = await freePort();
 const chromePort = await freePort();
 const server = spawn('python3', ['-m', 'http.server', String(httpPort), '--bind', '127.0.0.1', '--directory', site], {stdio: 'ignore'});
 const chrome = spawn('google-chrome', [
-  '--headless=new',
-  '--disable-gpu=false',
-  '--use-gl=angle',
-  '--use-angle=swiftshader',
-  '--enable-unsafe-swiftshader',
-  `--remote-debugging-port=${chromePort}`,
-  '--no-first-run',
-  `--user-data-dir=/tmp/sketch-chrome-${chromePort}`,
+  '--headless=new', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
+  `--remote-debugging-port=${chromePort}`, '--no-first-run', `--user-data-dir=/tmp/sketch-chrome-${chromePort}`,
   'about:blank',
 ], {stdio: 'ignore'});
 
@@ -136,74 +139,93 @@ try {
   const cdp = await connect(chromePort);
   await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
-  await cdp.send('Network.enable');
   await cdp.send('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
-
-  await cdp.send('Network.emulateNetworkConditions', {offline: false, latency: 400, downloadThroughput: 80 * 1024, uploadThroughput: 80 * 1024});
   await cdp.send('Page.navigate', {url: `http://127.0.0.1:${httpPort}/`});
-  await sleep(500);
-  report.loader = await screenshot(cdp, 'loader_splash.png');
-  await cdp.send('Network.emulateNetworkConditions', {offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1});
   await waitReady(cdp);
-  report.home = await screenshot(cdp, 'app_home.png');
-  report.homeDebug = await debugText(cdp);
+  await sleep(300);
+  report.start = await debugText(cdp);
+  if (!/step=0/.test(report.start)) throw new Error('first launch did not open pen setup: ' + report.start);
+  report.step1 = await screenshot(cdp, 'wizard_step_pressure.png');
 
-  await cdp.send('Page.navigate', {url: `http://127.0.0.1:${httpPort}/?test`});
-  await waitReady(cdp);
-  await sleep(400);
-  report.testBefore = await debugText(cdp);
+  await pen(cdp, 'mousePressed', 520, 520, {button: 'left', buttons: 1, clickCount: 1, force: 0.2, tiltX: 4, tiltY: 2});
+  await pen(cdp, 'mouseMoved', 600, 540, {button: 'left', buttons: 1, force: 0.25, tiltX: 4, tiltY: 2});
+  await pen(cdp, 'mouseMoved', 700, 560, {button: 'left', buttons: 1, force: 0.85, tiltX: 5, tiltY: 2});
+  await pen(cdp, 'mouseReleased', 700, 560, {button: 'left', buttons: 0, clickCount: 1, force: 0});
+  report.afterPressure = await waitDebug(cdp, (t) => /r0=1/.test(t), 'pressure pass');
+  report.step1pass = await screenshot(cdp, 'wizard_step_pressure_pass.png');
+  await waitDebug(cdp, (t) => /step=1/.test(t), 'tilt step');
 
-  await pen(cdp, 'mouseMoved', 640, 520, {buttons: 0, force: 0, tiltX: 12, tiltY: -8});
-  await sleep(200);
-  report.afterHover = await debugText(cdp);
+  await pen(cdp, 'mousePressed', 540, 600, {button: 'left', buttons: 1, clickCount: 1, force: 0.5, tiltX: 2, tiltY: 1});
+  await pen(cdp, 'mouseMoved', 640, 610, {button: 'left', buttons: 1, force: 0.5, tiltX: 28, tiltY: -12});
+  await pen(cdp, 'mouseReleased', 640, 610, {button: 'left', buttons: 0, clickCount: 1});
+  report.afterTilt = await waitDebug(cdp, (t) => /r1=1/.test(t), 'tilt pass');
+  await waitDebug(cdp, (t) => /step=2/.test(t), 'hover step');
+  report.stepHover = await screenshot(cdp, 'wizard_step_hover.png');
 
-  await pen(cdp, 'mousePressed', 420, 560, {button: 'left', buttons: 1, clickCount: 1, force: 0.35, tiltX: 18, tiltY: -10});
-  for (const [x, y, f] of [[500, 590, 0.5], [590, 610, 0.7], [690, 590, 0.85], [790, 550, 0.6]]) {
-    await pen(cdp, 'mouseMoved', x, y, {button: 'left', buttons: 1, force: f, tiltX: 18, tiltY: -10});
+  for (const [x, y] of [[500, 480], [560, 490], [620, 500], [680, 510]]) {
+    await pen(cdp, 'mouseMoved', x, y, {buttons: 0, force: 0, tiltX: 10, tiltY: -6});
   }
-  await pen(cdp, 'mouseReleased', 790, 550, {button: 'left', buttons: 0, clickCount: 1, force: 0});
-  await sleep(250);
-  report.afterPen = await debugText(cdp);
+  report.afterHover = await waitDebug(cdp, (t) => /r2=1/.test(t), 'hover pass');
+  await waitDebug(cdp, (t) => /step=3/.test(t), 'barrel step');
 
-  await cdp.send('Input.dispatchTouchEvent', {
-    type: 'touchStart',
-    touchPoints: [{x: 980, y: 620, id: 1, force: 0.4}],
-  });
-  await cdp.send('Input.dispatchTouchEvent', {
-    type: 'touchMove',
-    touchPoints: [{x: 1010, y: 640, id: 1, force: 0.4}],
-  });
+  await pen(cdp, 'mouseMoved', 700, 530, {buttons: 2, force: 0, tiltX: 8, tiltY: -4});
+  await pen(cdp, 'mousePressed', 710, 540, {button: 'left', buttons: 3, clickCount: 1, force: 0.4});
+  await pen(cdp, 'mouseReleased', 710, 540, {button: 'left', buttons: 0, clickCount: 1});
+  report.afterBarrel = await waitDebug(cdp, (t) => /r3=1/.test(t) || /barrel=1/.test(t), 'barrel pass');
+  if (!/r3=1/.test(report.afterBarrel)) throw new Error('barrel buttons=2 did not pass: ' + report.afterBarrel);
+  await waitDebug(cdp, (t) => /step=4/.test(t), 'eraser step');
+
+  // Chrome CDP clamps pen buttons=32 to the tip bit, so also fire a page PointerEvent with buttons=32.
+  await pen(cdp, 'mousePressed', 760, 580, {button: 'left', buttons: 32, clickCount: 1, force: 0.5});
+  await evalExpr(cdp, `(() => {
+    const c = document.getElementById('canvas');
+    const fire = (type, x, y, buttons) => c.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 9,
+      clientX: x, clientY: y, buttons, pressure: buttons ? 0.55 : 0, tiltX: 6, tiltY: -3
+    }));
+    fire('pointerdown', 760, 580, 32);
+    fire('pointermove', 800, 590, 32);
+    fire('pointerup', 800, 590, 0);
+    return true;
+  })()`);
+  report.afterEraser = await waitDebug(cdp, (t) => /eraser=1/.test(t), 'eraser seen');
+  await waitDebug(cdp, (t) => /step=5/.test(t), 'finger step');
+
+  const beforeTouch = await debugText(cdp);
+  const penPts = (beforeTouch.match(/pen_pts=(\d+)/) || [])[1];
+  await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: 900, y: 640, id: 1, force: 0.4}]});
+  await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x: 930, y: 650, id: 1, force: 0.4}]});
   await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
-  await sleep(250);
-  report.afterTouch = await debugText(cdp);
-  report.test = await screenshot(cdp, 'pen_test_page.png');
+  report.afterTouch = await waitDebug(cdp, (t) => /r5=1/.test(t), 'finger pass');
+  const penPtsAfter = (report.afterTouch.match(/pen_pts=(\d+)/) || [])[1];
+  if (penPts !== penPtsAfter) throw new Error('touch drew a pen line');
 
-  const sw = await evalExpr(cdp, `navigator.serviceWorker.getRegistration().then(r => r ? r.active && r.active.scriptURL : '')`);
-  report.sw = sw;
-  const cacheKeys = await evalExpr(cdp, `caches.keys()`);
-  report.caches = cacheKeys;
-  const cached = await evalExpr(cdp, `caches.open(caches.keys().then ? undefined : undefined).catch(()=>null)`);
-  const cacheDump = await evalExpr(cdp, `(async () => { const names = await caches.keys(); const out = {}; for (const n of names) { const c = await caches.open(n); out[n] = (await c.keys()).map(r => r.url); } return out; })()`);
-  report.cacheDump = cacheDump;
-
-  await cdp.send('Network.emulateNetworkConditions', {offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0});
-  await cdp.send('Page.navigate', {url: `http://127.0.0.1:${httpPort}/?test`});
+  report.summaryDebug = await waitDebug(cdp, (t) => /step=7/.test(t), 'summary');
+  await cdp.send('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
+  await sleep(300);
+  report.summary = await screenshot(cdp, 'wizard_summary.png');
+  report.profile = await evalExpr(cdp, `localStorage.getItem('sketchbook.penProfile')`);
+  await cdp.send('Page.navigate', {url: `http://127.0.0.1:${httpPort}/`});
   await waitReady(cdp);
-  report.offlineDebug = await debugText(cdp);
-  report.offline = await screenshot(cdp, 'offline_reload.png');
+  report.afterSave = await debugText(cdp);
 
-  const hoverOk = /hover=1/.test(report.afterHover) && /tilt=12\.0,-8\.0/.test(report.afterHover);
-  const penOk = /pen pen /.test(report.afterPen) && /pen_pts=[1-9]/.test(report.afterPen);
-  const touchOk = /touch_pts=[1-9]/.test(report.afterTouch);
-  const penUnchangedByTouch = (() => {
-    const before = (report.afterPen.match(/pen_pts=(\d+)/) || [])[1];
-    const after = (report.afterTouch.match(/pen_pts=(\d+)/) || [])[1];
-    return before && after && before === after;
-  })();
-  report.checks = {hoverOk, penOk, touchOk, penUnchangedByTouch, offline: /test=1/.test(report.offlineDebug)};
+  report.checks = {
+    pressure: /r0=1/.test(report.summaryDebug),
+    tilt: /r1=1/.test(report.summaryDebug),
+    hover: /r2=1/.test(report.summaryDebug),
+    barrel: /r3=1/.test(report.summaryDebug),
+    eraser: /r4=1/.test(report.summaryDebug),
+    finger: /r5=1/.test(report.summaryDebug),
+    screen: /r6=1/.test(report.summaryDebug),
+    ua: /ua:/.test(report.summaryDebug),
+    mode: /display-mode:/.test(report.summaryDebug),
+    profile: !!(report.profile && report.profile.includes('"v":1') && report.profile.includes('"pressureMax"')),
+    homeAfter: /test=0/.test(report.afterSave),
+  };
   report.ok = Object.values(report.checks).every(Boolean);
   writeFileSync(`${artifacts}/verify_report.json`, JSON.stringify(report, null, 2));
-  console.log(JSON.stringify(report, null, 2));
+  console.log(JSON.stringify(report.checks, null, 2));
+  console.log(report.summaryDebug);
   if (!report.ok) process.exit(1);
 } catch (err) {
   report.error = String(err && err.stack || err);
