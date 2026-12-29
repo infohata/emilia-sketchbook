@@ -1,0 +1,38 @@
+{
+  "libraries": [
+    {
+      "name": "imgui",
+      "version": "1.93.1",
+      "files": {
+        "third_party/imgui/LICENSE.txt": "173506a2d6f7fb67990d257fb2507f188690eca39060c39469ae7bef43aae2a3",
+        "third_party/imgui/imconfig.h": "fa91f606da783669ffd485f3f9e0cd0d92cddeac459efce4c2b9327cce7a3233",
+        "third_party/imgui/imgui.cpp": "fbfc418629d5e86a9df96aa8dba9a98cd19361d3eb8bce08f5f783b1217c60fe",
+        "third_party/imgui/imgui.h": "0c3429ce2ed7a6768c36c03dcae7cac64b4ec76a3fcdfacf804e8f5ae2bec423",
+        "third_party/imgui/imgui_draw.cpp": "ddf314f4c712b3cde04d717271d537673b7d1410ff0fb9964deea046aac7c9bb",
+        "third_party/imgui/imgui_internal.h": "83f5a016a7bfaf4352bcba31bc18fac6cf07027aeaf2c5e13258de519158a00a",
+        "third_party/imgui/imgui_tables.cpp": "21dee187d607398542836721836271ddd94622a49318a272f278caa85db92634",
+        "third_party/imgui/imgui_widgets.cpp": "e6b16f4bfaa4c50337d22c20435bed2da52df506429b4223d48c7a1e92277982",
+        "third_party/imgui/imstb_rectpack.h": "c2fd035bb5579aaaaf8481501ade939020234426474717c02841729b43fa88ff",
+        "third_party/imgui/imstb_textedit.h": "1596ceb3f28e83dbfe690e4bf525e2a77abde8002fae2eb15508c37a8583fca7",
+        "third_party/imgui/imstb_truetype.h": "e5d9abe6e4b99ac827d4830330014d766d0cdd85c5b206284a9920ebe7132f8f",
+        "third_party/imgui/backends/imgui_impl_sdl3.cpp": "306060dffa276b574f0541194e8e079c1685c29c1095602a3972de0bb23171e7",
+        "third_party/imgui/backends/imgui_impl_sdl3.h": "fa184f17d59d31e986df2e827ef964d7b3c28bcba7789643a4aaaed344cb868e",
+        "third_party/imgui/backends/imgui_impl_opengl3.cpp": "3d8c324f414517c2393e1f34009933bf9ca0e0eee4d04f9db57257df5f1d9d2b",
+        "third_party/imgui/backends/imgui_impl_opengl3.h": "ff9510fb5d13f4c13b8ae4b980777c9a01d65d60c3a5449b0f1f92c635c5469b",
+        "third_party/imgui/backends/imgui_impl_opengl3_loader.h": "e83374501bb912b5216a1b191c620a78a4ff0824af1664061fc42c5d76cc9367"
+      },
+      "repo": "ocornut/imgui",
+      "licence": "MIT"
+    },
+    {
+      "name": "roboto",
+      "version": "Medium",
+      "files": {
+        "third_party/roboto/LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "third_party/roboto/Roboto-Medium.ttf": "8559132c89ad51d8a2ba5b171887a44a7ba93776e205f553573de228e64b45f8"
+      },
+      "licence": "Apache-2.0",
+      "from": "imgui misc/fonts/Roboto-Medium.ttf"
+    }
+  ]
+}
