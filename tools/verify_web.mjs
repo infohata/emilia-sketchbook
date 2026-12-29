@@ -201,7 +201,7 @@ try {
   if (penPts !== penPtsAfter) throw new Error('touch drew a pen line');
 
   report.summaryDebug = await waitDebug(cdp, (t) => /step=7/.test(t), 'summary');
-  await cdp.send('Emulation.setDeviceMetricsOverride', {width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false});
+  await cdp.send('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
   await sleep(300);
   report.summary = await screenshot(cdp, 'wizard_summary.png');
   report.profile = await evalExpr(cdp, `localStorage.getItem('sketchbook.penProfile')`);

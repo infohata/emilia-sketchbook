@@ -291,13 +291,40 @@ bool App::step_passed() const {
     return false;
 }
 
-void App::draw_mascot(ImDrawList* draw, float x, float y, bool happy) {
-    draw->AddCircleFilled(ImVec2(x, y), 28, IM_COL32(255, 214, 120, 255));
-    draw->AddCircleFilled(ImVec2(x - 9, y - 6), 4, IM_COL32(40, 36, 48, 255));
-    draw->AddCircleFilled(ImVec2(x + 9, y - 6), 4, IM_COL32(40, 36, 48, 255));
-    if (happy) draw->AddBezierCubic(ImVec2(x - 12, y + 6), ImVec2(x - 4, y + 16), ImVec2(x + 4, y + 16),
-                                    ImVec2(x + 12, y + 6), IM_COL32(40, 36, 48, 255), 2.5f);
-    else draw->AddLine(ImVec2(x - 10, y + 10), ImVec2(x + 10, y + 10), IM_COL32(40, 36, 48, 255), 2.5f);
+void App::draw_mark(ImDrawList* draw, float x, float y, float size, int result) {
+    if (result == 1) {
+        draw->AddCircleFilled(ImVec2(x, y), size, IM_COL32(46, 160, 96, 255));
+        draw->AddLine(ImVec2(x - size * 0.42f, y), ImVec2(x - size * 0.08f, y + size * 0.38f),
+                      IM_COL32(255, 255, 255, 255), size * 0.18f);
+        draw->AddLine(ImVec2(x - size * 0.08f, y + size * 0.38f), ImVec2(x + size * 0.48f, y - size * 0.36f),
+                      IM_COL32(255, 255, 255, 255), size * 0.18f);
+    } else if (result == 2) {
+        draw->AddCircleFilled(ImVec2(x, y), size, IM_COL32(168, 164, 172, 255));
+        draw->AddLine(ImVec2(x - size * 0.4f, y), ImVec2(x + size * 0.4f, y), IM_COL32(255, 255, 255, 255),
+                      size * 0.16f);
+    } else {
+        draw->AddCircleFilled(ImVec2(x, y), size, IM_COL32(196, 72, 78, 255));
+        draw->AddLine(ImVec2(x - size * 0.34f, y - size * 0.34f), ImVec2(x + size * 0.34f, y + size * 0.34f),
+                      IM_COL32(255, 255, 255, 255), size * 0.16f);
+        draw->AddLine(ImVec2(x + size * 0.34f, y - size * 0.34f), ImVec2(x - size * 0.34f, y + size * 0.34f),
+                      IM_COL32(255, 255, 255, 255), size * 0.16f);
+    }
+}
+
+void App::draw_mascot(ImDrawList* draw, float x, float y, int mood) {
+    const float r = mood > 0 ? 36.0f : 30.0f;
+    draw->AddCircleFilled(ImVec2(x, y), r, IM_COL32(255, 214, 120, 255));
+    if (mood > 0) {
+        draw->AddLine(ImVec2(x - 14, y - 8), ImVec2(x - 4, y - 8), IM_COL32(40, 36, 48, 255), 3.0f);
+        draw->AddCircleFilled(ImVec2(x + 10, y - 7), 4.5f, IM_COL32(40, 36, 48, 255));
+        draw->AddBezierCubic(ImVec2(x - 16, y + 6), ImVec2(x - 6, y + 22), ImVec2(x + 6, y + 22),
+                             ImVec2(x + 16, y + 6), IM_COL32(40, 36, 48, 255), 3.2f);
+    } else {
+        draw->AddCircleFilled(ImVec2(x - 10, y - 6), 4, IM_COL32(40, 36, 48, 255));
+        draw->AddCircleFilled(ImVec2(x + 10, y - 6), 4, IM_COL32(40, 36, 48, 255));
+        draw->AddBezierCubic(ImVec2(x - 12, y + 8), ImVec2(x - 4, y + 16), ImVec2(x + 4, y + 16),
+                             ImVec2(x + 12, y + 8), IM_COL32(40, 36, 48, 255), 2.5f);
+    }
 }
 
 void App::draw_confetti(ImDrawList* draw) {
@@ -357,34 +384,105 @@ void App::draw_wizard() {
         else if (cheer_ <= 0 && step_ == 6) step_ = 7;
     }
 
-    ImGui::TextUnformatted("Let's set up your pen");
-    ImGui::Text("Step %d of 7", std::min(step_ + 1, 7));
-    ImGui::TextUnformatted(titles[step_]);
-    ImGui::TextWrapped("%s", hints[step_]);
-    if (result_[step_] == 1) ImGui::TextUnformatted("Yes! You did it.");
-    else if (result_[step_] == 2) ImGui::TextUnformatted("Skipped. That's okay.");
-    else ImGui::TextUnformatted("Try it on the page.");
+    ImGui::SetWindowFontScale(1.15f);
+    const float width = ImGui::GetContentRegionAvail().x;
+    const char* hello = "Let's set up your pen";
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (width - ImGui::CalcTextSize(hello).x) * 0.5f);
+    ImGui::TextUnformatted(hello);
 
-    if (step_ < 6 && result_[step_] == 0) {
-        if (ImGui::Button(step_ == 4 ? "Skip - my pen doesn't have this" : "Skip", ImVec2(280, 48)))
-            mark_skip();
+    ImDrawList* dots = ImGui::GetWindowDrawList();
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const float dots_w = 7 * 22.0f;
+    float dx = origin.x + (width - dots_w) * 0.5f + 8.0f;
+    for (int i = 0; i < 7; ++i) {
+        const ImU32 col = i < step_ || (i == step_ && result_[step_] != 0) ? IM_COL32(46, 160, 96, 255)
+                         : i == step_ ? IM_COL32(52, 140, 158, 255)
+                                      : IM_COL32(214, 206, 196, 255);
+        dots->AddCircleFilled(ImVec2(dx + static_cast<float>(i) * 22.0f, origin.y + 10.0f), i == step_ ? 8.0f : 6.0f,
+                              col);
     }
+    ImGui::Dummy(ImVec2(width, 24));
+
+    ImGui::SetWindowFontScale(1.9f);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (width - ImGui::CalcTextSize(titles[step_]).x) * 0.5f);
+    ImGui::TextUnformatted(titles[step_]);
+    ImGui::SetWindowFontScale(1.55f);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width);
+    ImGui::TextWrapped("%s", hints[step_]);
+    ImGui::PopTextWrapPos();
+
+    if (result_[step_] != 0) {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        draw_mark(ImGui::GetWindowDrawList(), p.x + width * 0.5f, p.y + 22.0f, 20.0f, result_[step_]);
+        ImGui::Dummy(ImVec2(width, 48));
+        ImGui::SetWindowFontScale(1.2f);
+        const char* cheer = result_[step_] == 1 ? "You did it!" : "Skipped. That's okay.";
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (width - ImGui::CalcTextSize(cheer).x) * 0.5f);
+        ImGui::TextUnformatted(cheer);
+    }
+
+    if (step_ < 6) {
+        ImGui::Dummy(ImVec2(0, 8));
+        ImGui::SetWindowFontScale(1.15f);
+        const char* skip = step_ == 4 ? "Skip - my pen doesn't have this" : "Skip this step";
+        const float skip_w = std::min(width, 420.0f);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (width - skip_w) * 0.5f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 28);
+        if (ImGui::Button(skip, ImVec2(skip_w, 56))) mark_skip();
+        ImGui::PopStyleVar();
+    }
+    ImGui::SetWindowFontScale(1.0f);
 }
 
 void App::draw_summary() {
     const PenStats& s = pen_stats();
     static const char* names[] = {"Pressure", "Tilt", "Hover", "Side button", "Eraser", "Finger", "Screen"};
-    ImGui::TextUnformatted("Your pen is ready!");
+    const float width = ImGui::GetContentRegionAvail().x;
+    ImGui::SetWindowFontScale(1.45f);
+    const char* ready = "Your pen is ready!";
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (width - ImGui::CalcTextSize(ready).x) * 0.5f);
+    ImGui::TextUnformatted(ready);
+    ImGui::SetWindowFontScale(1.0f);
+
+    const float cell = width / 2.0f;
+    ImDrawList* icons = ImGui::GetWindowDrawList();
     for (int i = 0; i < 7; ++i) {
-        const char* mark = result_[i] == 1 ? "Yes" : result_[i] == 2 ? "Skip" : "No";
-        ImGui::Text("%s  %s", mark, names[i]);
+        const int col = i % 2;
+        const int row = i / 2;
+        if (col == 0 && row > 0) ImGui::Dummy(ImVec2(0, 2));
+        if (col != 0) ImGui::SameLine(col * cell);
+        ImGui::BeginGroup();
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        draw_mark(icons, p.x + cell * 0.5f, p.y + 16.0f, 14.0f, result_[i] == 0 ? 3 : result_[i]);
+        ImGui::Dummy(ImVec2(cell - 8.0f, 28));
+        const float tw = ImGui::CalcTextSize(names[i]).x;
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (cell - tw) * 0.5f - 4.0f));
+        ImGui::TextUnformatted(names[i]);
+        ImGui::EndGroup();
     }
-    ImGui::Text("Pressure %.3f .. %.3f", static_cast<double>(s.min_pressure), static_cast<double>(s.max_pressure));
-    ImGui::Text("Tilt %.1f .. %.1f", static_cast<double>(s.min_tilt), static_cast<double>(s.max_tilt));
-    ImGui::Text("Hover seen: %s   buttons: %d   eraser: %s", s.hover_moves > 0 ? "yes" : "no", s.buttons_or_pen,
-                s.eraser_seen ? "yes" : "no");
+
+    ImGui::Dummy(ImVec2(0, 6));
+    ImGui::Text("Pressure %.2f to %.2f     Tilt %.0f to %.0f", static_cast<double>(s.min_pressure),
+                static_cast<double>(s.max_pressure), static_cast<double>(s.min_tilt),
+                static_cast<double>(s.max_tilt));
+
+    ImGui::SetWindowFontScale(0.62f);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.38f, 0.36f, 0.40f, 1));
     ImGui::TextWrapped("%s", probe_text());
+    ImGui::PopStyleColor();
+    ImGui::SetWindowFontScale(1.0f);
+
+    ImGui::Dummy(ImVec2(0, 4));
+    const ImVec2 cam = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(ImVec2(cam.x + 4, cam.y + 8), ImVec2(cam.x + 36, cam.y + 30), IM_COL32(52, 140, 158, 255), 4);
+    dl->AddRectFilled(ImVec2(cam.x + 12, cam.y + 4), ImVec2(cam.x + 24, cam.y + 10), IM_COL32(52, 140, 158, 255), 2);
+    dl->AddCircleFilled(ImVec2(cam.x + 20, cam.y + 19), 6, IM_COL32(252, 248, 240, 255));
+    ImGui::Dummy(ImVec2(44, 34));
+    ImGui::SameLine();
+    ImGui::SetWindowFontScale(1.25f);
     ImGui::TextUnformatted("Send this screenshot to Dad");
+    ImGui::SetWindowFontScale(1.0f);
     if (!profile_saved_) save_profile();
 }
 
@@ -426,24 +524,31 @@ void App::draw_test() {
         draw->AddCircleFilled(ImVec2(hover_x_, hover_y_), 3.0f, IM_COL32(40, 140, 90, 255));
     }
     draw_confetti(draw);
-    draw_mascot(draw, vp->WorkPos.x + vp->WorkSize.x - 48, vp->WorkPos.y + 48, cheer_ > 0 || step_ == 7);
+    draw_mascot(draw, vp->WorkPos.x + vp->WorkSize.x - 56, vp->WorkPos.y + 56, (cheer_ > 0 || step_ == 7) ? 1 : 0);
 
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 10, vp->WorkPos.y + 10), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(std::min(step_ == 7 ? 720.0f : 420.0f, vp->WorkSize.x - 20), 0),
-                             ImGuiCond_Always);
+    const float card_w = std::min(step_ == 7 ? 980.0f : 640.0f, vp->WorkSize.x - 32.0f);
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + 18.0f), ImGuiCond_Always,
+                            ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(card_w, 0), ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, step_ == 7 ? ImVec2(22, 12) : ImVec2(28, 22));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 28);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 22);
     ImGui::Begin("Pen setup", nullptr,
-                 ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove);
-    if (ImGui::Button("Home", ImVec2(90, 40))) {
+                 ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_NoTitleBar);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 18);
+    if (ImGui::Button("Home", ImVec2(100, 40))) {
         test_mode_ = false;
         stroking = false;
     }
     ImGui::SameLine();
-    if (ImGui::Button(details_ ? "Hide details" : "Details", ImVec2(130, 40))) details_ = !details_;
+    if (ImGui::Button(details_ ? "Hide details" : "Details", ImVec2(140, 40))) details_ = !details_;
     ImGui::SameLine();
-    if (ImGui::Button("Clear page", ImVec2(120, 40))) {
+    if (ImGui::Button("Clear page", ImVec2(140, 40))) {
         pen_trace.clear();
         touch_dots.clear();
     }
+    ImGui::PopStyleVar();
 
     if (step_ < 7) draw_wizard();
     else draw_summary();
@@ -452,6 +557,7 @@ void App::draw_test() {
         draw_details();
     }
     ImGui::End();
+    ImGui::PopStyleVar(3);
 
     const PenStats& s = pen_stats();
     std::snprintf(debug_, sizeof(debug_),

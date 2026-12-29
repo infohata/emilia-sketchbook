@@ -28,8 +28,9 @@ private:
     void draw_details();
     void draw_wizard();
     void draw_summary();
-    void draw_mascot(ImDrawList* draw, float x, float y, bool happy);
+    void draw_mascot(ImDrawList* draw, float x, float y, int mood);
     void draw_confetti(ImDrawList* draw);
+    void draw_mark(ImDrawList* draw, float x, float y, float size, int result);
     void consume_pen();
     void begin_step(int step);
     void mark_pass();
