@@ -986,7 +986,11 @@ void App::apply_colour(CanvasColor colour, bool remember) {
 }
 
 namespace {
-enum class Icon { drop, glow, lighter, darker, close, warm, cool };
+enum class Icon {
+    drop, glow, lighter, darker, close, warm, cool,
+    pencil, ink, marker, airbrush, eraser, clear, setup,
+    undo, redo, layers, picture, more, add, up, down, trash, save, forget
+};
 
 void draw_icon(ImDrawList* draw, Icon icon, ImVec2 c, float s, ImU32 col) {
     if (icon == Icon::drop) {
@@ -1009,19 +1013,89 @@ void draw_icon(ImDrawList* draw, Icon icon, ImVec2 c, float s, ImU32 col) {
     } else if (icon == Icon::warm) {
         draw->AddCircleFilled(c, s * 0.18f, col);
         draw->AddLine(ImVec2(c.x - s * 0.32f, c.y), ImVec2(c.x + s * 0.32f, c.y), col, 2.0f);
+    } else if (icon == Icon::pencil) {
+        draw->AddLine(ImVec2(c.x - s * 0.22f, c.y + s * 0.24f), ImVec2(c.x + s * 0.18f, c.y - s * 0.22f), col, 3.0f);
+        draw->AddTriangleFilled(ImVec2(c.x - s * 0.28f, c.y + s * 0.30f), ImVec2(c.x - s * 0.16f, c.y + s * 0.18f),
+                                ImVec2(c.x - s * 0.22f, c.y + s * 0.12f), col);
+    } else if (icon == Icon::ink) {
+        draw->AddLine(ImVec2(c.x - s * 0.06f, c.y - s * 0.28f), ImVec2(c.x + s * 0.10f, c.y + s * 0.08f), col, 3.0f);
+        draw->AddCircleFilled(ImVec2(c.x + s * 0.12f, c.y + s * 0.18f), s * 0.12f, col);
+    } else if (icon == Icon::marker) {
+        draw->AddRectFilled(ImVec2(c.x - s * 0.10f, c.y - s * 0.28f), ImVec2(c.x + s * 0.10f, c.y + s * 0.10f), col, 3.0f);
+        draw->AddTriangleFilled(ImVec2(c.x - s * 0.10f, c.y + s * 0.10f), ImVec2(c.x + s * 0.10f, c.y + s * 0.10f),
+                                ImVec2(c.x, c.y + s * 0.30f), col);
+    } else if (icon == Icon::airbrush) {
+        draw->AddCircle(c, s * 0.10f, col, 0, 2.0f);
+        draw->AddCircle(c, s * 0.20f, col, 0, 1.6f);
+        draw->AddCircle(c, s * 0.30f, col, 0, 1.4f);
+    } else if (icon == Icon::eraser) {
+        draw->AddRectFilled(ImVec2(c.x - s * 0.24f, c.y - s * 0.12f), ImVec2(c.x + s * 0.24f, c.y + s * 0.16f), col, 4.0f);
+        draw->AddLine(ImVec2(c.x - s * 0.24f, c.y + s * 0.22f), ImVec2(c.x + s * 0.24f, c.y + s * 0.22f), col, 2.0f);
+    } else if (icon == Icon::clear) {
+        draw->AddRect(ImVec2(c.x - s * 0.24f, c.y - s * 0.20f), ImVec2(c.x + s * 0.24f, c.y + s * 0.22f), col, 3.0f, 0, 2.0f);
+        draw->AddLine(ImVec2(c.x - s * 0.12f, c.y), ImVec2(c.x + s * 0.12f, c.y), col, 2.0f);
+    } else if (icon == Icon::setup) {
+        draw->AddCircle(c, s * 0.16f, col, 0, 2.2f);
+        draw->AddCircleFilled(c, s * 0.06f, col);
+        for (int i = 0; i < 6; ++i) {
+            const float a = static_cast<float>(i) * 1.0472f;
+            draw->AddLine(ImVec2(c.x + std::cos(a) * s * 0.20f, c.y + std::sin(a) * s * 0.20f),
+                          ImVec2(c.x + std::cos(a) * s * 0.32f, c.y + std::sin(a) * s * 0.32f), col, 2.2f);
+        }
+    } else if (icon == Icon::undo || icon == Icon::redo) {
+        const float dir = icon == Icon::undo ? -1.0f : 1.0f;
+        draw->PathArcTo(ImVec2(c.x - dir * s * 0.02f, c.y + s * 0.04f), s * 0.20f,
+                        icon == Icon::undo ? 3.6f : -0.4f, icon == Icon::undo ? 6.4f : 2.4f, 12);
+        draw->PathStroke(col, 0, 2.4f);
+        const float tip = c.x + dir * s * 0.26f;
+        draw->AddTriangleFilled(ImVec2(tip, c.y - s * 0.02f),
+                                ImVec2(tip - dir * s * 0.16f, c.y - s * 0.16f),
+                                ImVec2(tip - dir * s * 0.16f, c.y + s * 0.12f), col);
+    } else if (icon == Icon::layers) {
+        draw->AddRect(ImVec2(c.x - s * 0.22f, c.y - s * 0.06f), ImVec2(c.x + s * 0.16f, c.y + s * 0.24f), col, 2.0f, 0, 2.0f);
+        draw->AddRect(ImVec2(c.x - s * 0.12f, c.y - s * 0.22f), ImVec2(c.x + s * 0.26f, c.y + s * 0.08f), col, 2.0f, 0, 2.0f);
+    } else if (icon == Icon::picture) {
+        draw->AddRect(ImVec2(c.x - s * 0.26f, c.y - s * 0.20f), ImVec2(c.x + s * 0.26f, c.y + s * 0.22f), col, 3.0f, 0, 2.0f);
+        draw->AddCircleFilled(ImVec2(c.x - s * 0.10f, c.y - s * 0.06f), s * 0.05f, col);
+        draw->AddTriangleFilled(ImVec2(c.x - s * 0.18f, c.y + s * 0.14f), ImVec2(c.x + s * 0.02f, c.y - s * 0.02f),
+                                ImVec2(c.x + s * 0.20f, c.y + s * 0.14f), col);
+    } else if (icon == Icon::more) {
+        draw->AddCircleFilled(ImVec2(c.x - s * 0.18f, c.y), s * 0.05f, col);
+        draw->AddCircleFilled(c, s * 0.05f, col);
+        draw->AddCircleFilled(ImVec2(c.x + s * 0.18f, c.y), s * 0.05f, col);
+    } else if (icon == Icon::add) {
+        draw->AddLine(ImVec2(c.x - s * 0.20f, c.y), ImVec2(c.x + s * 0.20f, c.y), col, 2.6f);
+        draw->AddLine(ImVec2(c.x, c.y - s * 0.20f), ImVec2(c.x, c.y + s * 0.20f), col, 2.6f);
+    } else if (icon == Icon::up) {
+        draw->AddTriangleFilled(ImVec2(c.x, c.y - s * 0.22f), ImVec2(c.x - s * 0.18f, c.y + s * 0.14f),
+                                ImVec2(c.x + s * 0.18f, c.y + s * 0.14f), col);
+    } else if (icon == Icon::down) {
+        draw->AddTriangleFilled(ImVec2(c.x, c.y + s * 0.22f), ImVec2(c.x - s * 0.18f, c.y - s * 0.14f),
+                                ImVec2(c.x + s * 0.18f, c.y - s * 0.14f), col);
+    } else if (icon == Icon::trash) {
+        draw->AddRect(ImVec2(c.x - s * 0.16f, c.y - s * 0.08f), ImVec2(c.x + s * 0.16f, c.y + s * 0.24f), col, 2.0f, 0, 2.0f);
+        draw->AddLine(ImVec2(c.x - s * 0.22f, c.y - s * 0.12f), ImVec2(c.x + s * 0.22f, c.y - s * 0.12f), col, 2.2f);
+    } else if (icon == Icon::save) {
+        draw->AddRect(ImVec2(c.x - s * 0.22f, c.y - s * 0.22f), ImVec2(c.x + s * 0.22f, c.y + s * 0.22f), col, 3.0f, 0, 2.0f);
+        draw->AddRectFilled(ImVec2(c.x - s * 0.10f, c.y - s * 0.22f), ImVec2(c.x + s * 0.10f, c.y - s * 0.04f), col);
+    } else if (icon == Icon::forget) {
+        draw->AddCircle(c, s * 0.24f, col, 0, 2.2f);
+        draw->AddLine(ImVec2(c.x - s * 0.12f, c.y - s * 0.12f), ImVec2(c.x + s * 0.12f, c.y + s * 0.12f), col, 2.4f);
+        draw->AddLine(ImVec2(c.x + s * 0.12f, c.y - s * 0.12f), ImVec2(c.x - s * 0.12f, c.y + s * 0.12f), col, 2.4f);
     } else {
         draw->AddRect(ImVec2(c.x - s * 0.22f, c.y - s * 0.22f), ImVec2(c.x + s * 0.22f, c.y + s * 0.22f), col, 3.0f, 0,
                       2.0f);
     }
 }
 
-bool icon_button(const char* id, Icon icon, float size, bool on) {
+bool icon_button(const char* id, Icon icon, float size, bool on, const char* tip = nullptr) {
     ImGui::PushID(id);
     const bool pressed = ImGui::Button("##i", ImVec2(size, size));
     const ImVec2 a = ImGui::GetItemRectMin();
     const ImVec2 b = ImGui::GetItemRectMax();
     draw_icon(ImGui::GetWindowDrawList(), icon, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), size, IM_COL32(250, 247, 240, 255));
     if (on) ImGui::GetWindowDrawList()->AddRect(a, b, IM_COL32(232, 148, 48, 255), 12.0f, 0, 3.0f);
+    if (tip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
     ImGui::PopID();
     return pressed;
 }
@@ -1059,7 +1133,7 @@ void App::draw_picker() {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     const bool short_view = vp->WorkSize.y < 700.0f;
     const bool narrow = vp->WorkSize.x < 900.0f;
-    const float bar_h = short_view ? 280.0f : (narrow ? 430.0f : 300.0f);
+    const float bar_h = short_view ? 230.0f : (narrow ? 280.0f : 280.0f);
     const float panel_w = std::min(vp->WorkSize.x - 16.0f, short_view ? 640.0f : 500.0f);
     const float panel_h = std::max(240.0f, vp->WorkSize.y - bar_h - 24.0f);
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 8.0f, vp->WorkPos.y + 8.0f));
@@ -1349,56 +1423,46 @@ void App::draw_canvas_ui() {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     const bool short_view = vp->WorkSize.y < 700.0f;
     const bool narrow = vp->WorkSize.x < 900.0f;
-    const float bar_h = short_view ? 280.0f : (narrow ? 430.0f : 300.0f);
+    const float bar_h = short_view ? 230.0f : (narrow ? 280.0f : 280.0f);
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 8.0f, vp->WorkPos.y + vp->WorkSize.y - bar_h - 8.0f));
     ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x - 16.0f, bar_h));
     ImGui::Begin("tools", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-    const char* names[] = {"Pencil", "Ink", "Marker", "Airbrush", "Eraser"};
+    const Icon brushes[] = {Icon::pencil, Icon::ink, Icon::marker, Icon::airbrush, Icon::eraser};
+    const char* brush_tips[] = {"Pencil", "Ink", "Marker", "Airbrush", "Eraser"};
     const float btn_h = 44.0f;
-    const float avail = ImGui::GetContentRegionAvail().x;
-    const int per_row = narrow ? 4 : 7;
-    const float btn_w = std::min(118.0f, (avail - 8.0f * static_cast<float>(per_row)) / static_cast<float>(per_row));
-    auto tool_button = [&](const char* label, int brush, bool action_clear, bool action_setup) {
-        const bool on = brush >= 0 && canvas_ && static_cast<int>(canvas_->brush()) == brush;
-        if (dark_button(label, btn_w, btn_h)) {
-            if (canvas_ && brush >= 0) canvas_->set_brush(static_cast<BrushKind>(brush));
-            if (action_clear) clear_confirm_ = true;
-            if (action_setup) {
-                test_mode_ = true;
-                draw_mode_ = false;
-                begin_step(0);
-                pen_reset_stats();
-            }
-        }
-        if (on) {
-            ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
-                                                IM_COL32(232, 148, 48, 255), 12.0f, 0, 3.0f);
-        }
-    };
     for (int i = 0; i < 5; ++i) {
-        if (i && i % per_row != 0) ImGui::SameLine();
-        tool_button(names[i], i, false, false);
+        if (i) ImGui::SameLine();
+        const bool on = canvas_ && static_cast<int>(canvas_->brush()) == i;
+        char id[16];
+        std::snprintf(id, sizeof(id), "brush%d", i);
+        if (icon_button(id, brushes[i], btn_h, on, brush_tips[i]) && canvas_)
+            canvas_->set_brush(static_cast<BrushKind>(i));
     }
-    if (!narrow) ImGui::SameLine();
-    tool_button("Clear", -1, true, false);
     ImGui::SameLine();
-    tool_button("Setup", -1, false, true);
-    if (dark_button("Undo", 72, btn_h)) undo();
+    if (icon_button("clear", Icon::clear, btn_h, false, "Clear page")) clear_confirm_ = true;
     ImGui::SameLine();
-    if (dark_button("Redo", 72, btn_h)) redo();
+    if (icon_button("setup", Icon::setup, btn_h, false, "Pen setup")) {
+        test_mode_ = true;
+        draw_mode_ = false;
+        begin_step(0);
+        pen_reset_stats();
+    }
+    if (icon_button("undo", Icon::undo, btn_h, false, "Undo")) undo();
     ImGui::SameLine();
-    if (dark_button("Layers", 88, btn_h)) layers_open_ = !layers_open_;
+    if (icon_button("redo", Icon::redo, btn_h, false, "Redo")) redo();
     ImGui::SameLine();
-    if (dark_button("Picture", 88, btn_h)) {
+    if (icon_button("layers", Icon::layers, btn_h, layers_open_, "Layers")) layers_open_ = !layers_open_;
+    ImGui::SameLine();
+    if (icon_button("picture", Icon::picture, btn_h, false, "Add a picture")) {
 #ifdef __EMSCRIPTEN__
         EM_ASM({ if (window.sketchPickImage) window.sketchPickImage(); });
 #endif
     }
     ImGui::SameLine();
-    if (dark_button("More", 72, btn_h)) settings_open_ = !settings_open_;
+    if (icon_button("more", Icon::more, btn_h, settings_open_, "More")) settings_open_ = !settings_open_;
     ImGui::SameLine();
-    if (icon_button("drop", Icon::drop, 44, eyedropper_)) eyedropper_ = !eyedropper_;
+    if (icon_button("drop", Icon::drop, 44, eyedropper_, "Pick a colour from the page")) eyedropper_ = !eyedropper_;
     if (eyedropper_) {
         ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
                                             IM_COL32(232, 148, 48, 255), 12.0f, 0, 3.0f);
@@ -1455,18 +1519,18 @@ void App::draw_canvas_ui() {
 
     if (layers_open_ && canvas_) {
         ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 8.0f, vp->WorkPos.y + 8.0f));
-        ImGui::SetNextWindowSize(ImVec2(std::min(340.0f, vp->WorkSize.x - 16.0f), short_view ? 340.0f : 320.0f));
+        ImGui::SetNextWindowSize(ImVec2(std::min(360.0f, vp->WorkSize.x - 16.0f), short_view ? 420.0f : 400.0f));
         ImGui::Begin("layers", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove);
         ImGui::TextUnformatted("Layers");
-        if (dark_button("Add", 72, 32) && canvas_->layer_count() < 10) canvas_->add_layer();
+        if (icon_button("add-layer", Icon::add, 44, false, "Add layer") && canvas_->layer_count() < 10) canvas_->add_layer();
         ImGui::SameLine();
-        if (dark_button("Hide", 72, 32)) layers_open_ = false;
+        if (icon_button("hide-layers", Icon::close, 44, false, "Close layers")) layers_open_ = false;
         for (int i = canvas_->layer_count() - 1; i >= 0; --i) {
             ImGui::PushID(i);
             const bool active = canvas_->active_layer() == i;
             char label[32];
             std::snprintf(label, sizeof(label), "%s %d", active ? ">" : " ", i + 1);
-            if (dark_button(label, 64, 30)) canvas_->select_layer(i);
+            if (dark_button(label, 64, 44)) canvas_->select_layer(i);
             ImGui::SameLine();
             bool visible = canvas_->layer(i).visible;
             if (ImGui::Checkbox("##v", &visible)) canvas_->set_layer_visible(i, visible);
@@ -1474,11 +1538,11 @@ void App::draw_canvas_ui() {
             float opacity = canvas_->layer(i).opacity;
             ImGui::SetNextItemWidth(70);
             if (ImGui::SliderFloat("##o", &opacity, 0.1f, 1.0f, "")) canvas_->set_layer_opacity(i, opacity);
-            if (dark_button("Up", 48, 28)) canvas_->move_layer(i, 1);
+            if (icon_button("up", Icon::up, 44, false, "Move layer up")) canvas_->move_layer(i, 1);
             ImGui::SameLine();
-            if (dark_button("Dn", 48, 28)) canvas_->move_layer(i, -1);
+            if (icon_button("down", Icon::down, 44, false, "Move layer down")) canvas_->move_layer(i, -1);
             ImGui::SameLine();
-            if (dark_button("X", 36, 28)) canvas_->delete_layer(i);
+            if (icon_button("del", Icon::trash, 44, false, "Delete layer")) canvas_->delete_layer(i);
             ImGui::PopID();
         }
         ImGui::End();
@@ -1489,9 +1553,13 @@ void App::draw_canvas_ui() {
         ImGui::SetNextWindowSize(ImVec2(268.0f, 180.0f));
         ImGui::Begin("more", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove);
         ImGui::TextUnformatted("Sketchbook stays on this device.");
-        if (dark_button("Save my drawing", 200, 36)) download_png();
-        if (dark_button("Forget me", 200, 36)) forget_confirm_ = true;
-        if (light_button("Close", 200, 32)) settings_open_ = false;
+        if (icon_button("save", Icon::save, 44, false, "Save my drawing")) download_png();
+        ImGui::SameLine();
+        ImGui::TextUnformatted("Save");
+        if (icon_button("forget", Icon::forget, 44, false, "Forget me")) forget_confirm_ = true;
+        ImGui::SameLine();
+        ImGui::TextUnformatted("Forget me");
+        if (icon_button("close-more", Icon::close, 44, false, "Close")) settings_open_ = false;
         ImGui::End();
     }
 

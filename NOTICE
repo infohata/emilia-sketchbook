@@ -20,5 +20,5 @@ and negotiate a separate agreement.
 Third-party libraries and fonts keep their own licences; see notices.txt
 in the web build.
 
-The colour-picker icons are original drawings made for this app with Dear
-ImGui draw lists. They are covered by the program licence, MPL-2.0.
+The colour-picker and toolbar icons are original drawings made for this app
+with Dear ImGui draw lists. They are covered by the program licence, MPL-2.0.
