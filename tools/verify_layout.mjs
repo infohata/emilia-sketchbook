@@ -130,6 +130,30 @@ async function pen(cdp, type, x, y, extra = {}) {
   });
 }
 
+async function touchDrag(cdp, x0, y0, x1, y1) {
+  await evalExpr(cdp, `(() => {
+    const c = document.getElementById('canvas');
+    const fire = (type, x, y, buttons) => c.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 41,
+      clientX: x, clientY: y, buttons, pressure: buttons ? 0.6 : 0
+    }));
+    fire('pointerdown', ${x0}, ${y0}, 1);
+    const steps = 8;
+    for (let i = 1; i <= steps; ++i) {
+      const t = i / steps;
+      fire('pointermove', ${x0} + (${x1} - ${x0}) * t, ${y0} + (${y1} - ${y0}) * t, 1);
+    }
+    fire('pointerup', ${x1}, ${y1}, 0);
+    return true;
+  })()`);
+  await sleep(120);
+}
+
+function zoomOf(text) {
+  const m = String(text).match(/zoom=([0-9.]+)/);
+  return m ? Number(m[1]) : -1;
+}
+
 async function penDrag(cdp, x0, y0, x1, y1) {
   await pen(cdp, 'mouseMoved', x0, y0);
   await sleep(80);
@@ -243,6 +267,44 @@ try {
   }
   const saved = await evalExpr(cdp, `localStorage.getItem('sketchbook.panels') || ''`);
   if (!saved.includes('layers')) throw new Error('panel position was not saved: ' + saved);
+  if (/more=0(\.0)?,0(\.0)?/.test(saved) || /picker=0(\.0)?,0(\.0)?/.test(saved)) {
+    throw new Error('unset panel positions were saved: ' + saved);
+  }
+  await evalExpr(cdp, `(() => {
+    const c = document.getElementById('canvas');
+    const fire = (type, x, y, buttons) => c.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 51,
+      clientX: x, clientY: y, buttons, pressure: buttons ? 0.7 : 0, tiltX: 4, tiltY: 2
+    }));
+    fire('pointerdown', 180, 220, 1);
+    fire('pointermove', 260, 220, 1);
+    fire('pointerup', 260, 220, 0);
+    return true;
+  })()`);
+  await sleep(150);
+  const inkBefore = await evalExpr(cdp, `Module._sketch_debug_pixel(220, 220)`);
+  const beforeFinger = await readLayout(cdp);
+  const beforeZoom = zoomOf(await evalExpr(cdp, `Module.UTF8ToString(Module._sketch_debug())`));
+  const fingerGrip = beforeFinger.layersgrip;
+  if (!fingerGrip) throw new Error('layers grip missing before finger drag');
+  await penDrag(cdp, fingerGrip.x + fingerGrip.w * 0.5, fingerGrip.y + fingerGrip.h * 0.5,
+                fingerGrip.x + fingerGrip.w * 0.5 - 80, fingerGrip.y + fingerGrip.h * 0.5);
+  const afterFinger = await readLayout(cdp);
+  panelOnScreen(afterFinger.layers, afterFinger.view, 'portrait layers after finger drag');
+  if (Math.hypot(afterFinger.layers.x - beforeFinger.layers.x, afterFinger.layers.y - beforeFinger.layers.y) < 20) {
+    throw new Error('panel drag did not move Layers: ' + JSON.stringify({before: beforeFinger.layers, after: afterFinger.layers}));
+  }
+  const touchGrip = afterFinger.layersgrip;
+  await touchDrag(cdp, touchGrip.x + touchGrip.w * 0.5, touchGrip.y + touchGrip.h * 0.5,
+                  touchGrip.x + touchGrip.w * 0.5 - 80, touchGrip.y + touchGrip.h * 0.5 + 30);
+  const afterZoom = zoomOf(await evalExpr(cdp, `Module.UTF8ToString(Module._sketch_debug())`));
+  if (Math.abs(afterZoom - beforeZoom) > 0.001) {
+    throw new Error('finger drag on Layers changed canvas zoom: ' + beforeZoom + ' -> ' + afterZoom);
+  }
+  const inkAfter = await evalExpr(cdp, `Module._sketch_debug_pixel(220, 220)`);
+  if (inkAfter !== inkBefore) {
+    throw new Error('finger drag on Layers moved the canvas: ' + inkBefore + ' -> ' + inkAfter);
+  }
   await screenshot(cdp, 'layers_drag_before_rotate.png');
   report.dragPortrait = layers;
 
@@ -259,7 +321,11 @@ try {
     await setView(cdp, size.width, size.height, true);
     await cdp.send('Page.navigate', {url: `http://127.0.0.1:${httpPort}/`});
     await waitReady(cdp);
-    await sleep(400);
+    await evalExpr(cdp, `window.sketchStoreClear ? window.sketchStoreClear() : null`);
+    await evalExpr(cdp, `localStorage.setItem('sketchbook.penProfile', JSON.stringify({v:1,pressureMin:0.1,pressureMax:1,penSeen:true,sideButton:true}))`);
+    await cdp.send('Page.navigate', {url: `http://127.0.0.1:${httpPort}/`});
+    await waitReady(cdp);
+    await sleep(500);
     await evalExpr(cdp, `Module._sketch_show_layers(1)`);
     await sleep(250);
     let view = await readLayout(cdp);

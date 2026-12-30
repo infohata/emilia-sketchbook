@@ -1193,19 +1193,19 @@ void App::load_panels() {
         stringToUTF8(value, $0, 256);
     }, text);
     float x = 0, y = 0;
-    if (std::sscanf(text, "layers=%f,%f", &x, &y) == 2) {
+    if (std::sscanf(text, "layers=%f,%f", &x, &y) == 2 && (x != 0.0f || y != 0.0f)) {
         panel_x_[0] = x;
         panel_y_[0] = y;
         panel_set_[0] = true;
     }
     const char* more = std::strstr(text, "more=");
-    if (more && std::sscanf(more, "more=%f,%f", &x, &y) == 2) {
+    if (more && std::sscanf(more, "more=%f,%f", &x, &y) == 2 && (x != 0.0f || y != 0.0f)) {
         panel_x_[1] = x;
         panel_y_[1] = y;
         panel_set_[1] = true;
     }
     const char* picker = std::strstr(text, "picker=");
-    if (picker && std::sscanf(picker, "picker=%f,%f", &x, &y) == 2) {
+    if (picker && std::sscanf(picker, "picker=%f,%f", &x, &y) == 2 && (x != 0.0f || y != 0.0f)) {
         panel_x_[2] = x;
         panel_y_[2] = y;
         panel_set_[2] = true;
@@ -1216,8 +1216,14 @@ void App::load_panels() {
 void App::save_panels() {
 #ifdef __EMSCRIPTEN__
     char text[192];
-    std::snprintf(text, sizeof(text), "layers=%.1f,%.1f;more=%.1f,%.1f;picker=%.1f,%.1f", panel_x_[0], panel_y_[0],
-                  panel_x_[1], panel_y_[1], panel_x_[2], panel_y_[2]);
+    text[0] = 0;
+    const char* names[] = {"layers", "more", "picker"};
+    for (int i = 0; i < 3; ++i) {
+        if (!panel_set_[i]) continue;
+        const std::size_t used = std::strlen(text);
+        std::snprintf(text + used, sizeof(text) - used, "%s%s=%.1f,%.1f", used ? ";" : "", names[i], panel_x_[i],
+                      panel_y_[i]);
+    }
     EM_ASM({
         if (window.sketchSavePanels) window.sketchSavePanels(UTF8ToString($0));
     }, text);
@@ -1537,6 +1543,7 @@ void App::handle_draw_event(const PenEvent& e) {
     for (int i = 0; i < 4; ++i)
         if (touch_ids_[i] == e.pointer_id) slot = i;
     if (e.phase == PenPhase::down) {
+        if (pointer_on_panel(e.x, e.y) || panel_drag_ >= 0) return;
         if (slot < 0) {
             for (int i = 0; i < 4; ++i) {
                 if (touch_ids_[i] < 0) {
