@@ -22,6 +22,14 @@ public:
     const char* debug_text() const { return debug_; }
     void set_brush(int kind);
     void clear_canvas();
+    void undo();
+    void redo();
+    bool import_rgba(const unsigned char* rgba, int width, int height);
+    bool write_layer_rgba(int index, const unsigned char* rgba, int width, int height);
+    void restore_done();
+    void save_drawing();
+    void download_png();
+    void show_layers(bool open) { layers_open_ = open; }
 
 private:
     void apply_theme();
@@ -69,6 +77,21 @@ private:
     bool profile_pen_seen_ = false;
     bool finger_draws_ = false;
     bool clear_confirm_ = false;
+    bool layers_open_ = false;
+    bool settings_open_ = false;
+    bool forget_confirm_ = false;
+    bool restore_pending_ = true;
+    bool save_soon_ = false;
+    double save_at_ = 0;
+    int gesture_fingers_ = 0;
+    int gesture_peak_ = 0;
+    bool gesture_moved_ = false;
+    double gesture_started_ = 0;
+    int touch_ids_[4] = {-1, -1, -1, -1};
+    float touch_x_[4]{};
+    float touch_y_[4]{};
+    float touch_sx_[4]{};
+    float touch_sy_[4]{};
     float frame_ms_ = 0;
     float pressure_min_ = 0;
     float pressure_max_ = 1;

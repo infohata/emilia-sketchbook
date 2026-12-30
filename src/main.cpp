@@ -57,6 +57,41 @@ EMSCRIPTEN_KEEPALIVE
 void sketch_clear() {
     if (g_app) g_app->clear_canvas();
 }
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void sketch_import_rgba(const unsigned char* rgba, int width, int height) {
+    if (g_app) g_app->import_rgba(rgba, width, height);
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void sketch_write_layer(int index, const unsigned char* rgba, int width, int height) {
+    if (g_app) g_app->write_layer_rgba(index, rgba, width, height);
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void sketch_restore_done() {
+    if (g_app) g_app->restore_done();
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void sketch_flush_save() {
+    if (g_app) g_app->save_drawing();
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void sketch_show_layers(int open) {
+    if (g_app) g_app->show_layers(open != 0);
+}
 }
 
 #ifdef __EMSCRIPTEN__
