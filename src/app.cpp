@@ -1109,7 +1109,7 @@ float toolbar_height(float view_w) {
     const float opacity_w =
         std::min(220.0f, content_w * 0.7f) + style.ItemInnerSpacing.x + ImGui::CalcTextSize("Opacity").x;
     const int slider_rows = size_w + style.ItemSpacing.x + opacity_w <= content_w ? 1 : 2;
-    const int swatch_per_row = std::max(1, static_cast<int>(content_w / (btn + 8.0f)));
+    const int swatch_per_row = std::max(1, static_cast<int>(content_w / (btn + style.ItemSpacing.x)));
     const int swatch_rows = (10 + swatch_per_row - 1) / swatch_per_row;
     float height = style.WindowPadding.y * 2.0f;
     height += button_rows * btn + std::max(0, button_rows - 1) * style.ItemSpacing.y;
@@ -1117,6 +1117,20 @@ float toolbar_height(float view_w) {
     height += style.ItemSpacing.y + btn;
     height += style.ItemSpacing.y + swatch_rows * btn + std::max(0, swatch_rows - 1) * style.ItemSpacing.y;
     return height;
+}
+
+void clamp_panel(float* x, float* y, float* w, float* h, const ImGuiViewport* vp, float bar_h) {
+    const float margin = 8.0f;
+    *w = std::min(*w, std::max(44.0f, vp->WorkSize.x - 16.0f));
+    *h = std::min(*h, std::max(44.0f, vp->WorkSize.y - 16.0f));
+    const float min_x = vp->WorkPos.x + margin;
+    const float min_y = vp->WorkPos.y + margin;
+    const float max_x = vp->WorkPos.x + vp->WorkSize.x - margin - *w;
+    const float max_y = vp->WorkPos.y + vp->WorkSize.y - margin - *h;
+    *x = std::clamp(*x, min_x, std::max(min_x, max_x));
+    *y = std::clamp(*y, min_y, std::max(min_y, max_y));
+    const float toolbar_top = vp->WorkPos.y + vp->WorkSize.y - bar_h - margin;
+    if (*h <= toolbar_top - min_y && *y + *h > toolbar_top) *y = std::max(min_y, toolbar_top - *h);
 }
 
 bool flow_same_line(float width) {
@@ -1161,6 +1175,119 @@ void App::note_layout(const char* name) {
                   b.x - a.x, b.y - a.y);
 }
 
+void App::note_window(const char* name) {
+    const ImVec2 p = ImGui::GetWindowPos();
+    const ImVec2 s = ImGui::GetWindowSize();
+    const std::size_t used = std::strlen(layout_debug_);
+    if (used + 80 >= sizeof(layout_debug_)) return;
+    std::snprintf(layout_debug_ + used, sizeof(layout_debug_) - used, "%s=%.1f,%.1f,%.1f,%.1f\n", name, p.x, p.y, s.x,
+                  s.y);
+}
+
+void App::load_panels() {
+    panels_loaded_ = true;
+#ifdef __EMSCRIPTEN__
+    char text[256] = "";
+    EM_ASM({
+        const value = window.sketchLoadPanels ? window.sketchLoadPanels() : "";
+        stringToUTF8(value, $0, 256);
+    }, text);
+    float x = 0, y = 0;
+    if (std::sscanf(text, "layers=%f,%f", &x, &y) == 2 && (x != 0.0f || y != 0.0f)) {
+        panel_x_[0] = x;
+        panel_y_[0] = y;
+        panel_set_[0] = true;
+    }
+    const char* more = std::strstr(text, "more=");
+    if (more && std::sscanf(more, "more=%f,%f", &x, &y) == 2 && (x != 0.0f || y != 0.0f)) {
+        panel_x_[1] = x;
+        panel_y_[1] = y;
+        panel_set_[1] = true;
+    }
+    const char* picker = std::strstr(text, "picker=");
+    if (picker && std::sscanf(picker, "picker=%f,%f", &x, &y) == 2 && (x != 0.0f || y != 0.0f)) {
+        panel_x_[2] = x;
+        panel_y_[2] = y;
+        panel_set_[2] = true;
+    }
+#endif
+}
+
+void App::save_panels() {
+#ifdef __EMSCRIPTEN__
+    char text[192];
+    text[0] = 0;
+    const char* names[] = {"layers", "more", "picker"};
+    for (int i = 0; i < 3; ++i) {
+        if (!panel_set_[i]) continue;
+        const std::size_t used = std::strlen(text);
+        std::snprintf(text + used, sizeof(text) - used, "%s%s=%.1f,%.1f", used ? ";" : "", names[i], panel_x_[i],
+                      panel_y_[i]);
+    }
+    EM_ASM({
+        if (window.sketchSavePanels) window.sketchSavePanels(UTF8ToString($0));
+    }, text);
+#endif
+}
+
+void App::remember_panel(int panel) {
+    const ImVec2 p = ImGui::GetWindowPos();
+    const ImVec2 s = ImGui::GetWindowSize();
+    panel_x_[panel] = p.x;
+    panel_y_[panel] = p.y;
+    panel_w_[panel] = s.x;
+    panel_h_[panel] = s.y;
+    panel_drawn_[panel] = true;
+}
+
+bool App::pointer_on_panel(float x, float y) const {
+    for (int i = 0; i < 3; ++i) {
+        if (!panel_drawn_[i]) continue;
+        if (x >= panel_x_[i] && y >= panel_y_[i] && x <= panel_x_[i] + panel_w_[i] && y <= panel_y_[i] + panel_h_[i])
+            return true;
+    }
+    return false;
+}
+
+void App::draw_panel_grip(const char* id, const char* title, int panel, float* x, float* y) {
+    const float width = std::max(44.0f, ImGui::GetContentRegionAvail().x);
+    ImGui::InvisibleButton(id, ImVec2(width, 44.0f));
+    const ImVec2 a = ImGui::GetItemRectMin();
+    const ImVec2 b = ImGui::GetItemRectMax();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(a, b, IM_COL32(232, 222, 206, 255), 10.0f);
+    draw->AddText(ImVec2(a.x + 10.0f, a.y + (44.0f - ImGui::GetFontSize()) * 0.5f), IM_COL32(40, 36, 44, 255), title);
+    const float gx = b.x - 30.0f;
+    const float gy = (a.y + b.y) * 0.5f;
+    for (int i = -1; i <= 1; ++i)
+        draw->AddLine(ImVec2(gx, gy + static_cast<float>(i) * 6.0f), ImVec2(gx + 16.0f, gy + static_cast<float>(i) * 6.0f),
+                      IM_COL32(70, 64, 72, 255), 2.2f);
+    note_layout(id);
+
+    if (ImGui::IsItemActivated()) {
+        panel_drag_ = panel;
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        const ImVec2 win = ImGui::GetWindowPos();
+        panel_drag_dx_ = mouse.x - win.x;
+        panel_drag_dy_ = mouse.y - win.y;
+    }
+    if (panel_drag_ == panel && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+        const ImVec2 mouse = ImGui::GetIO().MousePos;
+        *x = mouse.x - panel_drag_dx_;
+        *y = mouse.y - panel_drag_dy_;
+        panel_set_[panel] = true;
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        float w = ImGui::GetWindowSize().x;
+        float h = ImGui::GetWindowSize().y;
+        clamp_panel(x, y, &w, &h, vp, toolbar_height(vp->WorkSize.x));
+        ImGui::SetWindowPos(ImVec2(*x, *y));
+    }
+    if (panel_drag_ == panel && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+        panel_drag_ = -1;
+        save_panels();
+    }
+}
+
 int App::debug_pixel(int x, int y) {
     if (!canvas_) return -1;
     float r = 0, g = 0, b = 0;
@@ -1183,13 +1310,17 @@ void App::draw_picker() {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     const bool short_view = vp->WorkSize.y < 700.0f;
     const float bar_h = toolbar_height(vp->WorkSize.x);
-    const float panel_w = std::min(vp->WorkSize.x - 16.0f, short_view ? 640.0f : 500.0f);
-    const float panel_h = std::max(240.0f, vp->WorkSize.y - bar_h - 24.0f);
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 8.0f, vp->WorkPos.y + 8.0f));
+    float panel_w = std::min(vp->WorkSize.x - 16.0f, short_view ? 640.0f : 500.0f);
+    float panel_h = std::min(std::max(240.0f, vp->WorkSize.y - bar_h - 24.0f), vp->WorkSize.y - 16.0f);
+    if (!panel_set_[2]) {
+        panel_x_[2] = vp->WorkPos.x + 8.0f;
+        panel_y_[2] = vp->WorkPos.y + 8.0f;
+    }
+    clamp_panel(&panel_x_[2], &panel_y_[2], &panel_w, &panel_h, vp, bar_h);
+    ImGui::SetNextWindowPos(ImVec2(panel_x_[2], panel_y_[2]));
     ImGui::SetNextWindowSize(ImVec2(panel_w, panel_h));
     ImGui::Begin("colours", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar);
-    ImGui::TextUnformatted("Pick a colour");
-    ImGui::SameLine();
+    draw_panel_grip("pickergrip", "Pick a colour", 2, &panel_x_[2], &panel_y_[2]);
     if (icon_button("close", Icon::close, 44, false)) picker_open_ = false;
 
     const CanvasColor now = canvas_ ? canvas_->color() : CanvasColor{};
@@ -1325,6 +1456,8 @@ void App::draw_picker() {
         remember_colour(now);
         picker_open_ = false;
     }
+    remember_panel(2);
+    note_window("picker");
     ImGui::End();
 }
 
@@ -1356,6 +1489,7 @@ void App::enter_draw() {
 void App::handle_draw_event(const PenEvent& e) {
     if (canvas_ == nullptr) return;
     const bool ui = ImGui::GetCurrentContext() && ImGui::GetIO().WantCaptureMouse;
+    const bool blocked = ui || pointer_on_panel(e.x, e.y) || panel_drag_ >= 0;
     if (e.pointer_type == PointerKind::pen || (finger_draws_ && e.pointer_type == PointerKind::touch)) {
         if (e.pointer_type == PointerKind::pen) profile_pen_seen_ = true;
         if (e.phase == PenPhase::hover) {
@@ -1375,7 +1509,7 @@ void App::handle_draw_event(const PenEvent& e) {
             sample_y_ = e.y;
             return;
         }
-        if (ui && e.phase == PenPhase::down) return;
+        if (blocked && e.phase == PenPhase::down) return;
         if (eyedropper_) return;
         const float pressure = e.pressure > 0 ? e.pressure : ((e.buttons & 1) ? 0.5f : 0.0f);
         if (e.phase == PenPhase::down) {
@@ -1388,6 +1522,8 @@ void App::handle_draw_event(const PenEvent& e) {
                 hovering_ = profile_hover_;
                 hover_x_ = e.x;
                 hover_y_ = e.y;
+            } else if (blocked && !canvas_->stroking()) {
+                return;
             } else if (!canvas_->stroking()) {
                 canvas_->begin_stroke(e.x, e.y, pressure, e.tilt_x, e.tilt_y, e.buttons);
             } else {
@@ -1407,6 +1543,7 @@ void App::handle_draw_event(const PenEvent& e) {
     for (int i = 0; i < 4; ++i)
         if (touch_ids_[i] == e.pointer_id) slot = i;
     if (e.phase == PenPhase::down) {
+        if (pointer_on_panel(e.x, e.y) || panel_drag_ >= 0) return;
         if (slot < 0) {
             for (int i = 0; i < 4; ++i) {
                 if (touch_ids_[i] < 0) {
@@ -1554,7 +1691,8 @@ void App::draw_canvas_ui() {
     }
     ImGui::PopStyleColor(3);
     const float sw = 44.0f;
-    const int swatch_per_row = std::max(1, static_cast<int>(ImGui::GetContentRegionAvail().x / (sw + 8.0f)));
+    const int swatch_per_row =
+        std::max(1, static_cast<int>(ImGui::GetContentRegionAvail().x / (sw + ImGui::GetStyle().ItemSpacing.x)));
     for (int i = 0; i < 10; ++i) {
         if (i % swatch_per_row != 0) ImGui::SameLine();
         ImGui::PushID(i);
@@ -1579,11 +1717,20 @@ void App::draw_canvas_ui() {
     if (picker_open_) draw_picker();
 
     if (layers_open_ && canvas_) {
-        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 8.0f, vp->WorkPos.y + 8.0f));
-        ImGui::SetNextWindowSize(ImVec2(std::min(360.0f, vp->WorkSize.x - 16.0f), short_view ? 420.0f : 400.0f));
-        ImGui::Begin("layers", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove);
-        ImGui::TextUnformatted("Layers");
+        float panel_w = std::min(360.0f, vp->WorkSize.x - 16.0f);
+        float panel_h = std::min(short_view ? 420.0f : 400.0f, vp->WorkSize.y - 16.0f);
+        if (!panel_set_[0]) {
+            panel_x_[0] = vp->WorkPos.x + 8.0f;
+            panel_y_[0] = vp->WorkPos.y + 8.0f;
+        }
+        clamp_panel(&panel_x_[0], &panel_y_[0], &panel_w, &panel_h, vp, bar_h);
+        ImGui::SetNextWindowPos(ImVec2(panel_x_[0], panel_y_[0]));
+        ImGui::SetNextWindowSize(ImVec2(panel_w, panel_h));
+        ImGui::Begin("layers", nullptr,
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar);
+        draw_panel_grip("layersgrip", "Layers", 0, &panel_x_[0], &panel_y_[0]);
         if (icon_button("add-layer", Icon::add, 44, false, "Add layer") && canvas_->layer_count() < 10) canvas_->add_layer();
+        note_layout("addlayer");
         ImGui::SameLine();
         if (icon_button("hide-layers", Icon::close, 44, false, "Close layers")) layers_open_ = false;
         for (int i = canvas_->layer_count() - 1; i >= 0; --i) {
@@ -1600,29 +1747,33 @@ void App::draw_canvas_ui() {
             ImGui::SetNextItemWidth(70);
             if (ImGui::SliderFloat("##o", &opacity, 0.1f, 1.0f, "")) canvas_->set_layer_opacity(i, opacity);
             if (icon_button("up", Icon::up, 44, false, "Move layer up")) canvas_->move_layer(i, 1);
+            if (i == 0) note_layout("layerup0");
             ImGui::SameLine();
             if (icon_button("down", Icon::down, 44, false, "Move layer down")) canvas_->move_layer(i, -1);
+            if (i == 0) note_layout("layerdown0");
             ImGui::SameLine();
             if (icon_button("del", Icon::trash, 44, false, "Delete layer")) canvas_->delete_layer(i);
+            if (i == 0) note_layout("layerdel0");
             ImGui::PopID();
         }
+        remember_panel(0);
+        note_window("layers");
         ImGui::End();
     }
 
     if (settings_open_) {
-        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 8.0f, vp->WorkPos.y + 8.0f), ImGuiCond_Always,
-                                ImVec2(1.0f, 0.0f));
-        ImGui::Begin("more", nullptr,
-                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
-        {
-            const ImVec2 more_pos = ImGui::GetWindowPos();
-            const ImVec2 more_size = ImGui::GetWindowSize();
-            const std::size_t used = std::strlen(layout_debug_);
-            if (used + 80 < sizeof(layout_debug_)) {
-                std::snprintf(layout_debug_ + used, sizeof(layout_debug_) - used, "more=%.1f,%.1f,%.1f,%.1f\n", more_pos.x,
-                              more_pos.y, more_size.x, more_size.y);
-            }
+        float panel_w = 300.0f;
+        float panel_h = 320.0f;
+        if (!panel_set_[1]) {
+            panel_x_[1] = vp->WorkPos.x + vp->WorkSize.x - 8.0f - panel_w;
+            panel_y_[1] = vp->WorkPos.y + 8.0f;
         }
+        clamp_panel(&panel_x_[1], &panel_y_[1], &panel_w, &panel_h, vp, bar_h);
+        ImGui::SetNextWindowPos(ImVec2(panel_x_[1], panel_y_[1]));
+        ImGui::SetNextWindowSize(ImVec2(panel_w, panel_h));
+        ImGui::Begin("more", nullptr,
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar);
+        draw_panel_grip("moregrip", "More", 1, &panel_x_[1], &panel_y_[1]);
         ImGui::TextUnformatted("Sketchbook stays on this device.");
         if (icon_button("save", Icon::save, 44, false, "Save my drawing")) download_png();
         ImGui::SameLine();
@@ -1633,6 +1784,8 @@ void App::draw_canvas_ui() {
         ImGui::TextUnformatted("Forget me");
         if (icon_button("close-more", Icon::close, 44, false, "Close")) settings_open_ = false;
         note_layout("close");
+        remember_panel(1);
+        note_window("more");
         ImGui::End();
     }
 
@@ -1695,6 +1848,8 @@ bool App::frame() {
     else {
         draw_mode_ = true;
         layout_debug_[0] = 0;
+        panel_drawn_[0] = panel_drawn_[1] = panel_drawn_[2] = false;
+        if (!panels_loaded_) load_panels();
         draw_canvas_ui();
         const ImGuiViewport* layout_vp = ImGui::GetMainViewport();
         std::snprintf(layout_debug_ + std::strlen(layout_debug_), sizeof(layout_debug_) - std::strlen(layout_debug_),

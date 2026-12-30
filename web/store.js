@@ -31,6 +31,12 @@
   window.sketchLoadRecent = function () {
     try { return localStorage.getItem('sketchbook.recentColours') || '[]'; } catch (e) { return '[]'; }
   };
+  window.sketchSavePanels = function (json) {
+    try { localStorage.setItem('sketchbook.panels', json); } catch (e) {}
+  };
+  window.sketchLoadPanels = function () {
+    try { return localStorage.getItem('sketchbook.panels') || ''; } catch (e) { return ''; }
+  };
 
   window.sketchStoreSave = async function (payload) {
     const db = await openDb();
