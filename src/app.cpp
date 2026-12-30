@@ -92,6 +92,36 @@ void format_event(char* out, int out_size, const PenEvent& e) {
                   e.button, e.width, e.height, e.coalesced, e.predicted);
 }
 
+void rgb_to_hsv(float r, float g, float b, float* h, float* s, float* v) {
+    const float mx = std::max(r, std::max(g, b));
+    const float mn = std::min(r, std::min(g, b));
+    const float d = mx - mn;
+    *v = mx;
+    *s = mx <= 0.0001f ? 0.0f : d / mx;
+    if (d <= 0.0001f) *h = 0;
+    else if (mx == r) *h = std::fmod((g - b) / d, 6.0f);
+    else if (mx == g) *h = (b - r) / d + 2.0f;
+    else *h = (r - g) / d + 4.0f;
+    *h /= 6.0f;
+    if (*h < 0) *h += 1.0f;
+}
+
+CanvasColor hsv_to_rgb(float h, float s, float v) {
+    h = h - std::floor(h);
+    const float c = v * s;
+    const float x = c * (1.0f - std::fabs(std::fmod(h * 6.0f, 2.0f) - 1.0f));
+    const float m = v - c;
+    float r = 0, g = 0, b = 0;
+    const int sector = static_cast<int>(h * 6.0f) % 6;
+    if (sector == 0) { r = c; g = x; }
+    else if (sector == 1) { r = x; g = c; }
+    else if (sector == 2) { g = c; b = x; }
+    else if (sector == 3) { g = x; b = c; }
+    else if (sector == 4) { r = x; b = c; }
+    else { r = c; b = x; }
+    return {r + m, g + m, b + m, 1};
+}
+
 void wrap_breaks(char* out, int out_size, const char* in) {
     int o = 0;
     for (int i = 0; in[i] && o + 2 < out_size; ++i) {
@@ -862,6 +892,7 @@ bool App::import_rgba(const unsigned char* rgba, int width, int height) {
 
 bool App::write_layer_rgba(int index, const unsigned char* rgba, int width, int height) {
     if (!canvas_) return false;
+    if (canvas_->stroke_count() > 0) return false;
     while (canvas_->layer_count() <= index) {
         if (canvas_->add_layer() < 0) return false;
     }
@@ -910,11 +941,293 @@ void App::download_png() {
 #endif
 }
 
+void App::remember_colour(CanvasColor colour) {
+    for (int i = 0; i < recent_count_; ++i) {
+        if (std::fabs(recent_[i].r - colour.r) < 0.01f && std::fabs(recent_[i].g - colour.g) < 0.01f &&
+            std::fabs(recent_[i].b - colour.b) < 0.01f) {
+            const CanvasColor hit = recent_[i];
+            for (int j = i; j > 0; --j) recent_[j] = recent_[j - 1];
+            recent_[0] = hit;
+            return;
+        }
+    }
+    const int last = std::min(recent_count_, 9);
+    for (int i = last; i > 0; --i) recent_[i] = recent_[i - 1];
+    recent_[0] = colour;
+    if (recent_count_ < 10) ++recent_count_;
+#ifdef __EMSCRIPTEN__
+    char json[512];
+    int n = std::snprintf(json, sizeof(json), "[");
+    for (int i = 0; i < recent_count_ && n > 0 && n < static_cast<int>(sizeof(json)) - 32; ++i) {
+        n += std::snprintf(json + n, sizeof(json) - static_cast<std::size_t>(n), "%s[%.3f,%.3f,%.3f]",
+                           i ? "," : "", static_cast<double>(recent_[i].r), static_cast<double>(recent_[i].g),
+                           static_cast<double>(recent_[i].b));
+    }
+    if (n > 0 && n < static_cast<int>(sizeof(json)) - 2) std::snprintf(json + n, sizeof(json) - static_cast<std::size_t>(n), "]");
+    EM_ASM({
+        if (window.sketchSaveRecent) window.sketchSaveRecent(UTF8ToString($0));
+    }, json);
+#endif
+}
+
+void App::apply_colour(CanvasColor colour, bool remember) {
+    if (canvas_) canvas_->set_color(colour);
+    const float peak = std::max(colour.r, std::max(colour.g, colour.b));
+    if (peak > 1.0f) picker_bright_ = peak;
+    else if (remember) picker_bright_ = 1.0f;
+    rgb_to_hsv(colour.r / std::max(picker_bright_, 0.001f), colour.g / std::max(picker_bright_, 0.001f),
+               colour.b / std::max(picker_bright_, 0.001f), &picker_h_, &picker_s_, &picker_v_);
+    std::snprintf(hex_buf_, sizeof(hex_buf_), "#%02X%02X%02X",
+                  static_cast<int>(std::clamp(colour.r, 0.0f, 1.0f) * 255.0f + 0.5f),
+                  static_cast<int>(std::clamp(colour.g, 0.0f, 1.0f) * 255.0f + 0.5f),
+                  static_cast<int>(std::clamp(colour.b, 0.0f, 1.0f) * 255.0f + 0.5f));
+    if (remember) remember_colour(colour);
+    if (canvas_) canvas_->mark_dirty();
+}
+
+namespace {
+enum class Icon { drop, glow, lighter, darker, close, warm, cool };
+
+void draw_icon(ImDrawList* draw, Icon icon, ImVec2 c, float s, ImU32 col) {
+    if (icon == Icon::drop) {
+        draw->AddLine(ImVec2(c.x - s * 0.15f, c.y - s * 0.35f), ImVec2(c.x + s * 0.28f, c.y + s * 0.05f), col, 2.4f);
+        draw->AddCircleFilled(ImVec2(c.x - s * 0.22f, c.y + s * 0.22f), s * 0.16f, col);
+    } else if (icon == Icon::glow) {
+        draw->AddCircle(c, s * 0.28f, col, 0, 2.0f);
+        draw->AddCircleFilled(c, s * 0.12f, col);
+        draw->AddLine(ImVec2(c.x, c.y - s * 0.42f), ImVec2(c.x, c.y - s * 0.30f), col, 2.0f);
+        draw->AddLine(ImVec2(c.x + s * 0.42f, c.y), ImVec2(c.x + s * 0.30f, c.y), col, 2.0f);
+    } else if (icon == Icon::lighter) {
+        draw->AddTriangleFilled(ImVec2(c.x, c.y - s * 0.28f), ImVec2(c.x - s * 0.22f, c.y + s * 0.18f),
+                                ImVec2(c.x + s * 0.22f, c.y + s * 0.18f), col);
+    } else if (icon == Icon::darker) {
+        draw->AddTriangleFilled(ImVec2(c.x, c.y + s * 0.28f), ImVec2(c.x - s * 0.22f, c.y - s * 0.18f),
+                                ImVec2(c.x + s * 0.22f, c.y - s * 0.18f), col);
+    } else if (icon == Icon::close) {
+        draw->AddLine(ImVec2(c.x - s * 0.22f, c.y - s * 0.22f), ImVec2(c.x + s * 0.22f, c.y + s * 0.22f), col, 2.6f);
+        draw->AddLine(ImVec2(c.x + s * 0.22f, c.y - s * 0.22f), ImVec2(c.x - s * 0.22f, c.y + s * 0.22f), col, 2.6f);
+    } else if (icon == Icon::warm) {
+        draw->AddCircleFilled(c, s * 0.18f, col);
+        draw->AddLine(ImVec2(c.x - s * 0.32f, c.y), ImVec2(c.x + s * 0.32f, c.y), col, 2.0f);
+    } else {
+        draw->AddRect(ImVec2(c.x - s * 0.22f, c.y - s * 0.22f), ImVec2(c.x + s * 0.22f, c.y + s * 0.22f), col, 3.0f, 0,
+                      2.0f);
+    }
+}
+
+bool icon_button(const char* id, Icon icon, float size, bool on) {
+    ImGui::PushID(id);
+    const bool pressed = ImGui::Button("##i", ImVec2(size, size));
+    const ImVec2 a = ImGui::GetItemRectMin();
+    const ImVec2 b = ImGui::GetItemRectMax();
+    draw_icon(ImGui::GetWindowDrawList(), icon, ImVec2((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f), size, IM_COL32(250, 247, 240, 255));
+    if (on) ImGui::GetWindowDrawList()->AddRect(a, b, IM_COL32(232, 148, 48, 255), 12.0f, 0, 3.0f);
+    ImGui::PopID();
+    return pressed;
+}
+}  // namespace
+
+void App::show_picker(bool open) {
+    picker_open_ = open;
+    if (!open || !canvas_) return;
+    picker_old_ = canvas_->color();
+    const float peak = std::max(picker_old_.r, std::max(picker_old_.g, picker_old_.b));
+    picker_bright_ = peak > 1.0f ? peak : 1.0f;
+    rgb_to_hsv(picker_old_.r / picker_bright_, picker_old_.g / picker_bright_, picker_old_.b / picker_bright_,
+               &picker_h_, &picker_s_, &picker_v_);
+}
+
+int App::debug_pixel(int x, int y) {
+    if (!canvas_) return -1;
+    float r = 0, g = 0, b = 0;
+    if (!canvas_->sample_display(x, y, &r, &g, &b)) return -2;
+    return (static_cast<int>(r * 255.0f) << 16) | (static_cast<int>(g * 255.0f) << 8) | static_cast<int>(b * 255.0f);
+}
+
+void App::set_rgb(float r, float g, float b) {
+    apply_colour({r, g, b, 1}, true);
+}
+
+void App::set_bright(float bright) {
+    picker_bright_ = std::clamp(bright, 0.2f, 4.0f);
+    CanvasColor rgb = hsv_to_rgb(picker_h_, picker_s_, picker_v_);
+    apply_colour({rgb.r * picker_bright_, rgb.g * picker_bright_, rgb.b * picker_bright_, 1}, false);
+    picker_bright_ = std::clamp(bright, 0.2f, 4.0f);
+}
+
+void App::draw_picker() {
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const bool short_view = vp->WorkSize.y < 700.0f;
+    const bool narrow = vp->WorkSize.x < 900.0f;
+    const float bar_h = short_view ? 280.0f : (narrow ? 430.0f : 300.0f);
+    const float panel_w = std::min(vp->WorkSize.x - 16.0f, short_view ? 640.0f : 500.0f);
+    const float panel_h = std::max(240.0f, vp->WorkSize.y - bar_h - 24.0f);
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 8.0f, vp->WorkPos.y + 8.0f));
+    ImGui::SetNextWindowSize(ImVec2(panel_w, panel_h));
+    ImGui::Begin("colours", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar);
+    ImGui::TextUnformatted("Pick a colour");
+    ImGui::SameLine();
+    if (icon_button("close", Icon::close, 44, false)) picker_open_ = false;
+
+    const CanvasColor now = canvas_ ? canvas_->color() : CanvasColor{};
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(std::min(picker_old_.r, 1.0f), std::min(picker_old_.g, 1.0f),
+                                                 std::min(picker_old_.b, 1.0f), 1));
+    ImGui::Button("##old", ImVec2(64, 44));
+    ImGui::PopStyleColor();
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(std::min(now.r, 1.0f), std::min(now.g, 1.0f), std::min(now.b, 1.0f), 1));
+    ImGui::Button("##new", ImVec2(64, 44));
+    ImGui::PopStyleColor();
+
+    const float wheel = short_view ? 112.0f : 132.0f;
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImVec2 center(origin.x + wheel * 0.5f, origin.y + wheel * 0.5f);
+    for (int i = 0; i < 48; ++i) {
+        const float a0 = static_cast<float>(i) / 48.0f * 6.2831853f;
+        const float a1 = static_cast<float>(i + 1) / 48.0f * 6.2831853f;
+        const CanvasColor hc = hsv_to_rgb(static_cast<float>(i) / 48.0f, 1, 1);
+        draw->PathArcTo(center, wheel * 0.42f, a0, a1, 4);
+        draw->PathStroke(IM_COL32(int(hc.r * 255), int(hc.g * 255), int(hc.b * 255), 255), 0, 16.0f);
+    }
+    ImGui::InvisibleButton("##wheel", ImVec2(wheel, wheel));
+    if (ImGui::IsItemActive()) {
+        const ImVec2 m = ImGui::GetIO().MousePos;
+        picker_h_ = std::atan2(m.y - center.y, m.x - center.x) / 6.2831853f;
+        if (picker_h_ < 0) picker_h_ += 1.0f;
+        CanvasColor rgb = hsv_to_rgb(picker_h_, picker_s_, picker_v_);
+        apply_colour({rgb.r * picker_bright_, rgb.g * picker_bright_, rgb.b * picker_bright_, 1}, false);
+    }
+    const float hx = center.x + std::cos(picker_h_ * 6.2831853f) * wheel * 0.42f;
+    const float hy = center.y + std::sin(picker_h_ * 6.2831853f) * wheel * 0.42f;
+    draw->AddCircle(ImVec2(hx, hy), 8.0f, IM_COL32(30, 28, 34, 255), 0, 2.0f);
+
+    ImGui::SameLine();
+    const ImVec2 sv = ImGui::GetCursorScreenPos();
+    const float box = wheel;
+    for (int y = 0; y < 12; ++y) {
+        for (int x = 0; x < 12; ++x) {
+            const CanvasColor c = hsv_to_rgb(picker_h_, x / 11.0f, 1.0f - y / 11.0f);
+            draw->AddRectFilled(ImVec2(sv.x + x * box / 12.0f, sv.y + y * box / 12.0f),
+                                ImVec2(sv.x + (x + 1) * box / 12.0f, sv.y + (y + 1) * box / 12.0f),
+                                IM_COL32(int(c.r * 255), int(c.g * 255), int(c.b * 255), 255));
+        }
+    }
+    ImGui::InvisibleButton("##sv", ImVec2(box, box));
+    if (ImGui::IsItemActive()) {
+        const ImVec2 m = ImGui::GetIO().MousePos;
+        picker_s_ = std::clamp((m.x - sv.x) / box, 0.0f, 1.0f);
+        picker_v_ = std::clamp(1.0f - (m.y - sv.y) / box, 0.0f, 1.0f);
+        CanvasColor rgb = hsv_to_rgb(picker_h_, picker_s_, picker_v_);
+        apply_colour({rgb.r * picker_bright_, rgb.g * picker_bright_, rgb.b * picker_bright_, 1}, false);
+    }
+
+    ImGui::SetNextItemWidth(140);
+    if (ImGui::InputText("Hex", hex_buf_, sizeof(hex_buf_))) {
+        unsigned r = 0, g = 0, b = 0;
+        if (std::sscanf(hex_buf_, "#%02x%02x%02x", &r, &g, &b) == 3 || std::sscanf(hex_buf_, "%02x%02x%02x", &r, &g, &b) == 3)
+            apply_colour({r / 255.0f, g / 255.0f, b / 255.0f, 1}, false);
+    }
+    int rgb8[3] = {static_cast<int>(std::clamp(now.r, 0.0f, 1.0f) * 255.0f + 0.5f),
+                   static_cast<int>(std::clamp(now.g, 0.0f, 1.0f) * 255.0f + 0.5f),
+                   static_cast<int>(std::clamp(now.b, 0.0f, 1.0f) * 255.0f + 0.5f)};
+    ImGui::SetNextItemWidth(panel_w - 36.0f);
+    if (ImGui::SliderInt("##red", &rgb8[0], 0, 255, "Red %d")) apply_colour({rgb8[0] / 255.0f, now.g, now.b, 1}, false);
+    ImGui::SetNextItemWidth(panel_w - 36.0f);
+    if (ImGui::SliderInt("##green", &rgb8[1], 0, 255, "Green %d")) apply_colour({now.r, rgb8[1] / 255.0f, now.b, 1}, false);
+    ImGui::SetNextItemWidth(panel_w - 36.0f);
+    if (ImGui::SliderInt("##blue", &rgb8[2], 0, 255, "Blue %d")) apply_colour({now.r, now.g, rgb8[2] / 255.0f, 1}, false);
+
+    ImGui::TextUnformatted("Lighter and darker");
+    for (int i = 0; i < 9; ++i) {
+        if (i) ImGui::SameLine();
+        const float t = (i - 4) / 4.0f;
+        CanvasColor shade = hsv_to_rgb(picker_h_, picker_s_, std::clamp(picker_v_ + t * 0.45f, 0.05f, 1.0f));
+        shade.r *= picker_bright_;
+        shade.g *= picker_bright_;
+        shade.b *= picker_bright_;
+        ImGui::PushID(100 + i);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(std::min(shade.r, 1.0f), std::min(shade.g, 1.0f), std::min(shade.b, 1.0f), 1));
+        if (ImGui::Button("##sh", ImVec2(44, 44))) apply_colour(shade, true);
+        ImGui::PopStyleColor();
+        ImGui::PopID();
+    }
+    if (icon_button("lighter", Icon::lighter, 44, false)) {
+        picker_v_ = std::min(1.0f, picker_v_ + 0.08f);
+        CanvasColor rgb = hsv_to_rgb(picker_h_, picker_s_, picker_v_);
+        apply_colour({rgb.r * picker_bright_, rgb.g * picker_bright_, rgb.b * picker_bright_, 1}, true);
+    }
+    ImGui::SameLine();
+    if (icon_button("darker", Icon::darker, 44, false)) {
+        picker_v_ = std::max(0.05f, picker_v_ - 0.08f);
+        CanvasColor rgb = hsv_to_rgb(picker_h_, picker_s_, picker_v_);
+        apply_colour({rgb.r * picker_bright_, rgb.g * picker_bright_, rgb.b * picker_bright_, 1}, true);
+    }
+
+    ImGui::TextUnformatted("Softer and stronger");
+    for (int i = 0; i < 7; ++i) {
+        if (i) ImGui::SameLine();
+        const float sat = std::clamp(picker_s_ + (i - 3) * 0.12f, 0.0f, 1.0f);
+        CanvasColor shade = hsv_to_rgb(picker_h_, sat, picker_v_);
+        shade.r *= picker_bright_;
+        shade.g *= picker_bright_;
+        shade.b *= picker_bright_;
+        ImGui::PushID(200 + i);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(std::min(shade.r, 1.0f), std::min(shade.g, 1.0f), std::min(shade.b, 1.0f), 1));
+        if (ImGui::Button("##sat", ImVec2(44, 44))) apply_colour(shade, true);
+        ImGui::PopStyleColor();
+        ImGui::PopID();
+    }
+
+    ImGui::SetNextItemWidth(panel_w - 90.0f);
+    if (ImGui::SliderFloat("Glow", &picker_bright_, 0.2f, 4.0f, "%.2f")) {
+        CanvasColor rgb = hsv_to_rgb(picker_h_, picker_s_, picker_v_);
+        apply_colour({rgb.r * picker_bright_, rgb.g * picker_bright_, rgb.b * picker_bright_, 1}, false);
+    }
+    ImGui::SameLine();
+    icon_button("glow", Icon::glow, 44, picker_bright_ > 1.0f);
+    if (picker_bright_ > 1.0f) ImGui::TextUnformatted("Glow zone: brighter than the screen");
+
+    ImGui::TextUnformatted("Recent");
+    for (int i = 0; i < recent_count_; ++i) {
+        if (i) ImGui::SameLine();
+        ImGui::PushID(300 + i);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(std::min(recent_[i].r, 1.0f), std::min(recent_[i].g, 1.0f),
+                                                     std::min(recent_[i].b, 1.0f), 1));
+        if (ImGui::Button("##r", ImVec2(44, 44))) apply_colour(recent_[i], true);
+        ImGui::PopStyleColor();
+        ImGui::PopID();
+    }
+    if (dark_button("Use this colour", 180, 44)) {
+        remember_colour(now);
+        picker_open_ = false;
+    }
+    ImGui::End();
+}
+
 void App::enter_draw() {
     test_mode_ = false;
     draw_mode_ = true;
     clear_confirm_ = false;
     load_profile();
+#ifdef __EMSCRIPTEN__
+    char recent[512] = "";
+    EM_ASM({
+        const text = window.sketchLoadRecent ? window.sketchLoadRecent() : "[]";
+        stringToUTF8(text, $0, 512);
+    }, recent);
+    recent_count_ = 0;
+    const char* p = recent;
+    while (*p && recent_count_ < 10) {
+        float r = 0, g = 0, b = 0;
+        if (std::sscanf(p, "[%f,%f,%f]", &r, &g, &b) == 3) {
+            recent_[recent_count_++] = {r, g, b, 1};
+        }
+        const char* next = std::strchr(p + 1, '[');
+        if (!next) break;
+        p = next;
+    }
+#endif
 }
 
 void App::handle_draw_event(const PenEvent& e) {
@@ -933,7 +1246,14 @@ void App::handle_draw_event(const PenEvent& e) {
             canvas_->end_stroke();
             return;
         }
+        if (eyedropper_ && e.phase == PenPhase::down) {
+            sample_pending_ = true;
+            sample_x_ = e.x;
+            sample_y_ = e.y;
+            return;
+        }
         if (ui && e.phase == PenPhase::down) return;
+        if (eyedropper_) return;
         const float pressure = e.pressure > 0 ? e.pressure : ((e.buttons & 1) ? 0.5f : 0.0f);
         if (e.phase == PenPhase::down) {
             hovering_ = false;
@@ -951,6 +1271,12 @@ void App::handle_draw_event(const PenEvent& e) {
                 canvas_->add_point(e.x, e.y, pressure, e.tilt_x, e.tilt_y, e.buttons);
             }
         }
+        return;
+    }
+    if (eyedropper_ && e.pointer_type == PointerKind::touch && e.phase == PenPhase::down) {
+        sample_pending_ = true;
+        sample_x_ = e.x;
+        sample_y_ = e.y;
         return;
     }
     if (e.pointer_type != PointerKind::touch) return;
@@ -1023,13 +1349,13 @@ void App::draw_canvas_ui() {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     const bool short_view = vp->WorkSize.y < 700.0f;
     const bool narrow = vp->WorkSize.x < 900.0f;
-    const float bar_h = short_view ? 188.0f : (narrow ? 318.0f : 196.0f);
+    const float bar_h = short_view ? 280.0f : (narrow ? 430.0f : 300.0f);
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 8.0f, vp->WorkPos.y + vp->WorkSize.y - bar_h - 8.0f));
     ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x - 16.0f, bar_h));
     ImGui::Begin("tools", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
     const char* names[] = {"Pencil", "Ink", "Marker", "Airbrush", "Eraser"};
-    const float btn_h = short_view ? 34.0f : 42.0f;
+    const float btn_h = 44.0f;
     const float avail = ImGui::GetContentRegionAvail().x;
     const int per_row = narrow ? 4 : 7;
     const float btn_w = std::min(118.0f, (avail - 8.0f * static_cast<float>(per_row)) / static_cast<float>(per_row));
@@ -1071,6 +1397,12 @@ void App::draw_canvas_ui() {
     }
     ImGui::SameLine();
     if (dark_button("More", 72, btn_h)) settings_open_ = !settings_open_;
+    ImGui::SameLine();
+    if (icon_button("drop", Icon::drop, 44, eyedropper_)) eyedropper_ = !eyedropper_;
+    if (eyedropper_) {
+        ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                                            IM_COL32(232, 148, 48, 255), 12.0f, 0, 3.0f);
+    }
 
     float size = canvas_ ? canvas_->size() : 10.0f;
     float opacity = canvas_ ? canvas_->opacity() : 1.0f;
@@ -1086,8 +1418,23 @@ void App::draw_canvas_ui() {
         {0.16f, 0.58f, 0.62f, 1}, {0.22f, 0.40f, 0.82f, 1}, {0.52f, 0.30f, 0.74f, 1},
         {0.55f, 0.34f, 0.20f, 1},
     };
+    const CanvasColor chip = canvas_ ? canvas_->color() : CanvasColor{};
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(std::min(chip.r, 1.0f), std::min(chip.g, 1.0f), std::min(chip.b, 1.0f), 1));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(std::min(chip.r, 1.0f), std::min(chip.g, 1.0f), std::min(chip.b, 1.0f), 1));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(std::min(chip.r, 1.0f), std::min(chip.g, 1.0f), std::min(chip.b, 1.0f), 1));
+    if (ImGui::Button("##now", ImVec2(52, 44))) {
+        picker_open_ = !picker_open_;
+        picker_old_ = chip;
+        const float peak = std::max(chip.r, std::max(chip.g, chip.b));
+        picker_bright_ = peak > 1.0f ? peak : 1.0f;
+        rgb_to_hsv(chip.r / picker_bright_, chip.g / picker_bright_, chip.b / picker_bright_, &picker_h_, &picker_s_,
+                   &picker_v_);
+    }
+    ImGui::PopStyleColor(3);
+    const float sw = 44.0f;
+    const int swatch_per_row = std::max(1, static_cast<int>(ImGui::GetContentRegionAvail().x / (sw + 8.0f)));
     for (int i = 0; i < 10; ++i) {
-        if (i) ImGui::SameLine();
+        if (i % swatch_per_row != 0) ImGui::SameLine();
         ImGui::PushID(i);
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(swatches[i].r, swatches[i].g, swatches[i].b, 1));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(swatches[i].r, swatches[i].g, swatches[i].b, 1));
@@ -1097,14 +1444,14 @@ void App::draw_canvas_ui() {
                               std::fabs(cur.b - swatches[i].b) < 0.01f;
         if (selected) ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 3.0f);
         if (selected) ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.12f, 0.11f, 0.14f, 1));
-        if (ImGui::Button("##c", ImVec2(short_view ? 28.0f : 34.0f, short_view ? 28.0f : 34.0f)) && canvas_)
-            canvas_->set_color(swatches[i]);
+        if (ImGui::Button("##c", ImVec2(sw, sw)) && canvas_) apply_colour(swatches[i], true);
         if (selected) ImGui::PopStyleColor();
         if (selected) ImGui::PopStyleVar();
         ImGui::PopStyleColor(3);
         ImGui::PopID();
     }
     ImGui::End();
+    if (picker_open_) draw_picker();
 
     if (layers_open_ && canvas_) {
         ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 8.0f, vp->WorkPos.y + 8.0f));
@@ -1210,14 +1557,19 @@ bool App::frame() {
         std::snprintf(debug_, sizeof(debug_),
                       "draw=1 brush=%d size=%.1f opacity=%.2f strokes=%d stamps=%d layers=%d "
                       "float16=%d zoom=%.2f frame_ms=%.2f hover_preview=%d finger_draws=%d "
-                      "active=%d undo=%d redo=%d\n",
+                      "active=%d undo=%d redo=%d picker=%d drop=%d sample=%d bright=%.2f "
+                      "cr=%.3f cg=%.3f cb=%.3f recent=%d\n",
                       canvas_ ? static_cast<int>(canvas_->brush()) : -1, canvas_ ? canvas_->size() : 0.0f,
                       canvas_ ? canvas_->opacity() : 0.0f, canvas_ ? canvas_->stroke_count() : 0,
                       canvas_ ? canvas_->stamp_count() : 0, canvas_ ? canvas_->layer_count() : 0,
                       canvas_ && canvas_->float16() ? 1 : 0, canvas_ ? canvas_->zoom() : 1.0f,
                       static_cast<double>(frame_ms_), profile_hover_ ? 1 : 0, finger_draws_ ? 1 : 0,
                       canvas_ ? canvas_->active_layer() : 0, canvas_ ? canvas_->undo_count() : 0,
-                      canvas_ ? canvas_->redo_count() : 0);
+                      canvas_ ? canvas_->redo_count() : 0, picker_open_ ? 1 : 0, eyedropper_ ? 1 : 0,
+                      sample_pending_ ? 1 : 0,
+                      static_cast<double>(picker_bright_),
+                      canvas_ ? canvas_->color().r : 0.0, canvas_ ? canvas_->color().g : 0.0,
+                      canvas_ ? canvas_->color().b : 0.0, recent_count_);
     }
     ImGui::Render();
 
@@ -1227,7 +1579,8 @@ bool App::frame() {
     SDL_GetWindowSize(window_, &css_w, &css_h);
     const float dpr = css_w > 0 ? static_cast<float>(w) / static_cast<float>(css_w) : 1.0f;
     if (canvas_) canvas_->resize(w, h, dpr, static_cast<float>(css_w), static_cast<float>(css_h));
-    if (restore_pending_ && canvas_ && !test_mode_ && w > 0) {
+    if (restore_pending_ && !restore_started_ && canvas_ && !test_mode_ && w > 0) {
+        restore_started_ = true;
 #ifdef __EMSCRIPTEN__
         EM_ASM({
             if (!window.sketchStoreLoad || !Module._sketch_write_layer) {
@@ -1250,7 +1603,6 @@ bool App::frame() {
 #else
         restore_pending_ = false;
 #endif
-        restore_pending_ = false;
     }
     if (canvas_ && canvas_->take_dirty()) {
         save_soon_ = true;
@@ -1261,6 +1613,14 @@ bool App::frame() {
     glClearColor(0.98f, 0.96f, 0.93f, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     if (!test_mode_ && canvas_) canvas_->composite();
+    if (sample_pending_ && canvas_) {
+        float r = 0, g = 0, b = 0;
+        const float dpr = css_w > 0 ? static_cast<float>(w) / static_cast<float>(css_w) : 1.0f;
+        canvas_->sample_display(static_cast<int>(sample_x_ * dpr), static_cast<int>(sample_y_ * dpr), &r, &g, &b);
+        apply_colour({r, g, b, 1}, true);
+        eyedropper_ = false;
+        sample_pending_ = false;
+    }
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     SDL_GL_SwapWindow(window_);
     frame_ms_ = static_cast<float>(SDL_GetTicksNS() - started) / 1.0e6f;
