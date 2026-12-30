@@ -57,7 +57,7 @@ if(EMSCRIPTEN)
     -sMIN_WEBGL_VERSION=2
     -sMAX_WEBGL_VERSION=2
     -sFULL_ES3=1
-    -sEXPORTED_FUNCTIONS=_main,_pen_on_event,_probe_on_text,_sketch_debug,_sketch_set_brush,_sketch_clear,_sketch_import_rgba,_sketch_write_layer,_sketch_restore_done,_sketch_flush_save,_sketch_show_layers,_malloc,_free
+    -sEXPORTED_FUNCTIONS=_main,_pen_on_event,_probe_on_text,_sketch_debug,_sketch_set_brush,_sketch_clear,_sketch_import_rgba,_sketch_write_layer,_sketch_restore_done,_sketch_flush_save,_sketch_show_layers,_sketch_show_picker,_sketch_set_eyedropper,_sketch_set_bright,_sketch_set_rgb,_sketch_debug_pixel,_malloc,_free
     -sEXPORTED_RUNTIME_METHODS=UTF8ToString,ccall,stringToNewUTF8,HEAPU8
     "SHELL:--preload-file \"${CMAKE_BINARY_DIR}/Roboto-Medium.ttf@/Roboto-Medium.ttf\"")
 endif()

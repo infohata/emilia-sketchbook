@@ -270,6 +270,8 @@ void Canvas::resize(int pixel_w, int pixel_h, float dpr, float css_w, float css_
             glBindVertexArray(vao_);
             glActiveTexture(GL_TEXTURE0);
             glBindTexture(GL_TEXTURE_2D, previous[i].tex);
+            // The new target must not be drawn while its texture is still bound for sampling.
+            glBindTexture(GL_TEXTURE_2D, previous[i].tex);
             glUniform1i(glGetUniformLocation(blit_prog_, "u_tex"), 0);
             glUniform2f(glGetUniformLocation(blit_prog_, "u_pan"), 0, 0);
             glUniform1f(glGetUniformLocation(blit_prog_, "u_zoom"), 1);
@@ -346,6 +348,7 @@ void Canvas::composite() {
         glUniform1f(glGetUniformLocation(blit_prog_, "u_opacity"), layer.opacity);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
+    glBindTexture(GL_TEXTURE_2D, 0);
     glBindVertexArray(0);
     glUseProgram(0);
     glDisable(GL_BLEND);
@@ -470,6 +473,8 @@ void Canvas::stamp(float x, float y, float pressure, float tilt_x, float tilt_y,
 
     CanvasLayer& layer = layers_[static_cast<std::size_t>(active_layer_)];
     glBindFramebuffer(GL_FRAMEBUFFER, layer.fbo);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, 0);
     glViewport(0, 0, pixel_w_, pixel_h_);
     glEnable(GL_BLEND);
     if (kind == BrushKind::eraser) glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
@@ -633,6 +638,7 @@ void Canvas::begin_history() {
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glBindVertexArray(0);
     glUseProgram(0);
+    glBindTexture(GL_TEXTURE_2D, 0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     history_open_ = true;
     dirty_x0_ = pixel_w_;
@@ -795,5 +801,19 @@ bool Canvas::import_image(const unsigned char* rgba, int width, int height) {
     std::snprintf(layers_[static_cast<std::size_t>(index)].name,
                   sizeof(layers_[static_cast<std::size_t>(index)].name), "Picture");
     dirty_save_ = true;
+    return true;
+}
+
+bool Canvas::sample_display(int pixel_x, int pixel_y, float* r, float* g, float* b) {
+    if (pixel_w_ <= 0 || pixel_h_ <= 0 || !r || !g || !b) return false;
+    pixel_x = std::clamp(pixel_x, 0, pixel_w_ - 1);
+    pixel_y = std::clamp(pixel_y, 0, pixel_h_ - 1);
+    unsigned char px[4] = {};
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(pixel_x, pixel_h_ - 1 - pixel_y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    *r = px[0] / 255.0f;
+    *g = px[1] / 255.0f;
+    *b = px[2] / 255.0f;
     return true;
 }

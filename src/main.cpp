@@ -92,6 +92,42 @@ EMSCRIPTEN_KEEPALIVE
 void sketch_show_layers(int open) {
     if (g_app) g_app->show_layers(open != 0);
 }
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void sketch_show_picker(int open) {
+    if (g_app) g_app->show_picker(open != 0);
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void sketch_set_eyedropper(int on) {
+    if (g_app) g_app->set_eyedropper(on != 0);
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void sketch_set_bright(float bright) {
+    if (g_app) g_app->set_bright(bright);
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void sketch_set_rgb(float r, float g, float b) {
+    if (g_app) g_app->set_rgb(r, g, b);
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+int sketch_debug_pixel(int x, int y) {
+    if (!g_app) return -1;
+    return g_app->debug_pixel(x, y);
+}
 }
 
 #ifdef __EMSCRIPTEN__

@@ -8,7 +8,7 @@ struct SDL_Window;
 struct SDL_GLContextState;
 using SDL_GLContext = SDL_GLContextState*;
 struct ImDrawList;
-class Canvas;
+#include "canvas.h"
 
 class App {
 public:
@@ -30,12 +30,20 @@ public:
     void save_drawing();
     void download_png();
     void show_layers(bool open) { layers_open_ = open; }
+    void show_picker(bool open);
+    void set_eyedropper(bool on) { eyedropper_ = on; }
+    void set_bright(float bright);
+    void set_rgb(float r, float g, float b);
+    int debug_pixel(int x, int y);
 
 private:
     void apply_theme();
     void handle_sdl_pen(const void* event);
     void draw_home();
     void draw_canvas_ui();
+    void draw_picker();
+    void apply_colour(CanvasColor colour, bool remember);
+    void remember_colour(CanvasColor colour);
     void draw_test();
     void draw_details();
     void draw_event_log();
@@ -81,6 +89,7 @@ private:
     bool settings_open_ = false;
     bool forget_confirm_ = false;
     bool restore_pending_ = true;
+    bool restore_started_ = false;
     bool save_soon_ = false;
     double save_at_ = 0;
     int gesture_fingers_ = 0;
@@ -101,5 +110,18 @@ private:
     float finger_y_ = 0;
     float finger2_x_ = 0;
     float finger2_y_ = 0;
+    bool picker_open_ = false;
+    bool eyedropper_ = false;
+    bool sample_pending_ = false;
+    float sample_x_ = 0;
+    float sample_y_ = 0;
+    CanvasColor picker_old_{};
+    float picker_h_ = 0;
+    float picker_s_ = 0;
+    float picker_v_ = 1;
+    float picker_bright_ = 1;
+    char hex_buf_[16] = "#1F1C24";
+    CanvasColor recent_[10]{};
+    int recent_count_ = 0;
     char debug_[8192]{};
 };

@@ -20,7 +20,16 @@
     window.sketchPendingSave.layers.push({w, h, visible, opacity, bytes});
   };
   window.sketchFinishSave = function () {
+    if (window.sketchPendingSave) {
+      try { window.sketchPendingSave.recent = JSON.parse(localStorage.getItem('sketchbook.recentColours') || '[]'); } catch (e) {}
+    }
     if (window.sketchStoreSave && window.sketchPendingSave) window.sketchStoreSave(window.sketchPendingSave);
+  };
+  window.sketchSaveRecent = function (json) {
+    try { localStorage.setItem('sketchbook.recentColours', json); } catch (e) {}
+  };
+  window.sketchLoadRecent = function () {
+    try { return localStorage.getItem('sketchbook.recentColours') || '[]'; } catch (e) { return '[]'; }
   };
 
   window.sketchStoreSave = async function (payload) {
