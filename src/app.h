@@ -31,10 +31,12 @@ public:
     void download_png();
     void show_layers(bool open) { layers_open_ = open; }
     void show_picker(bool open);
+    void show_more(bool open) { settings_open_ = open; }
     void set_eyedropper(bool on) { eyedropper_ = on; }
     void set_bright(float bright);
     void set_rgb(float r, float g, float b);
     int debug_pixel(int x, int y);
+    const char* debug_layout() const { return layout_debug_; }
 
 private:
     void apply_theme();
@@ -124,4 +126,6 @@ private:
     CanvasColor recent_[10]{};
     int recent_count_ = 0;
     char debug_[8192]{};
+    char layout_debug_[2048]{};
+    void note_layout(const char* name);
 };
