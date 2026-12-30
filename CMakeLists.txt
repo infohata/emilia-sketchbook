@@ -36,7 +36,7 @@ if(EMSCRIPTEN)
   target_compile_definitions(imgui PUBLIC IMGUI_IMPL_OPENGL_ES3)
 endif()
 
-add_executable(sketchbook src/main.cpp src/app.cpp src/pen.cpp src/probe.cpp)
+add_executable(sketchbook src/main.cpp src/app.cpp src/pen.cpp src/probe.cpp src/canvas.cpp src/gl_api.cpp)
 target_include_directories(sketchbook PRIVATE src)
 target_link_libraries(sketchbook PRIVATE imgui)
 if(EMSCRIPTEN)
@@ -57,7 +57,7 @@ if(EMSCRIPTEN)
     -sMIN_WEBGL_VERSION=2
     -sMAX_WEBGL_VERSION=2
     -sFULL_ES3=1
-    -sEXPORTED_FUNCTIONS=_main,_pen_on_event,_probe_on_text,_sketch_debug,_malloc,_free
+    -sEXPORTED_FUNCTIONS=_main,_pen_on_event,_probe_on_text,_sketch_debug,_sketch_set_brush,_sketch_clear,_malloc,_free
     -sEXPORTED_RUNTIME_METHODS=UTF8ToString,ccall,stringToNewUTF8
     "SHELL:--preload-file \"${CMAKE_BINARY_DIR}/Roboto-Medium.ttf@/Roboto-Medium.ttf\"")
 endif()

@@ -8,6 +8,7 @@ struct SDL_Window;
 struct SDL_GLContextState;
 using SDL_GLContext = SDL_GLContextState*;
 struct ImDrawList;
+class Canvas;
 
 class App {
 public:
@@ -19,11 +20,14 @@ public:
     bool ok() const { return ok_; }
     bool frame();
     const char* debug_text() const { return debug_; }
+    void set_brush(int kind);
+    void clear_canvas();
 
 private:
     void apply_theme();
     void handle_sdl_pen(const void* event);
     void draw_home();
+    void draw_canvas_ui();
     void draw_test();
     void draw_details();
     void draw_event_log();
@@ -40,11 +44,16 @@ private:
     void mark_skip();
     bool step_passed() const;
     void save_profile();
+    void load_profile();
+    void enter_draw();
+    void handle_draw_event(const struct PenEvent& event);
 
     SDL_Window* window_ = nullptr;
     SDL_GLContext gl_ = nullptr;
+    Canvas* canvas_ = nullptr;
     bool ok_ = false;
     bool test_mode_ = false;
+    bool draw_mode_ = false;
     bool hovering_ = false;
     float hover_x_ = 0;
     float hover_y_ = 0;
@@ -55,5 +64,19 @@ private:
     float cheer_ = 0;
     int touch_pen_pts_ = 0;
     bool profile_saved_ = false;
+    bool profile_hover_ = false;
+    bool profile_side_button_ = false;
+    bool profile_pen_seen_ = false;
+    bool finger_draws_ = false;
+    bool clear_confirm_ = false;
+    float frame_ms_ = 0;
+    float pressure_min_ = 0;
+    float pressure_max_ = 1;
+    int finger_id_ = -1;
+    int finger2_id_ = -1;
+    float finger_x_ = 0;
+    float finger_y_ = 0;
+    float finger2_x_ = 0;
+    float finger2_y_ = 0;
     char debug_[8192]{};
 };

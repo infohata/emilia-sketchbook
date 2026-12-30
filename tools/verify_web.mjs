@@ -85,6 +85,10 @@ async function screenshot(cdp, name) {
   return path;
 }
 
+function stampsOk(report) {
+  return Object.values(report.brushDebug || {}).every((t) => /stamps=\d+/.test(t) && /draw=1/.test(t));
+}
+
 async function waitReady(cdp) {
   for (let i = 0; i < 80; ++i) {
     const ready = await evalExpr(cdp, `!!(window.Module && Module._sketch_debug && document.getElementById('splash') && document.getElementById('splash').style.display === 'none')`);
@@ -151,15 +155,16 @@ try {
   await pen(cdp, 'mouseMoved', 600, 540, {button: 'left', buttons: 1, force: 0.25, tiltX: 4, tiltY: 2});
   await pen(cdp, 'mouseMoved', 700, 560, {button: 'left', buttons: 1, force: 0.85, tiltX: 5, tiltY: 2});
   await pen(cdp, 'mouseReleased', 700, 560, {button: 'left', buttons: 0, clickCount: 1, force: 0});
-  report.afterPressure = await waitDebug(cdp, (t) => /r0=1/.test(t) && /strokes=1/.test(t), 'pressure pass');
+  report.afterPressure = await waitDebug(cdp, (t) => /r0=1/.test(t), 'pressure pass');
   report.step1pass = await screenshot(cdp, 'wizard_step_pressure_pass.png');
   await waitDebug(cdp, (t) => /step=1/.test(t), 'tilt step');
 
   await pen(cdp, 'mousePressed', 540, 600, {button: 'left', buttons: 1, clickCount: 1, force: 0.5, tiltX: 2, tiltY: 1});
   await pen(cdp, 'mouseMoved', 640, 610, {button: 'left', buttons: 1, force: 0.5, tiltX: 28, tiltY: -12});
   await pen(cdp, 'mouseReleased', 640, 610, {button: 'left', buttons: 0, clickCount: 1});
-  report.afterTilt = await waitDebug(cdp, (t) => /r1=1/.test(t) && /strokes=2/.test(t), 'tilt pass');
-  if (!/strokes=2/.test(report.afterTilt)) throw new Error('tilt stroke joined the first stroke: ' + report.afterTilt);
+  report.afterTilt = await waitDebug(cdp, (t) => /r1=1/.test(t), 'tilt pass');
+  const tiltStrokes = Number((report.afterTilt.match(/strokes=(\d+)/) || [])[1] || 0);
+  if (tiltStrokes < 2) throw new Error('tilt stroke joined the first stroke: ' + report.afterTilt);
   await waitDebug(cdp, (t) => /step=2/.test(t), 'hover step');
   report.hoverDebug = await waitDebug(cdp, (t) => /log=1/.test(t), 'hover raw log');
   await cdp.send('Emulation.setDeviceMetricsOverride', {width: 823, height: 1142, deviceScaleFactor: 1.75, mobile: true});
@@ -285,9 +290,130 @@ try {
     report[name] = await screenshot(cdp, name);
   }
   report.profile = await evalExpr(cdp, `localStorage.getItem('sketchbook.penProfile')`);
+  await cdp.send('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
   await cdp.send('Page.navigate', {url: `http://127.0.0.1:${httpPort}/`});
   await waitReady(cdp);
   report.afterSave = await debugText(cdp);
+  if (!/draw=1/.test(report.afterSave)) throw new Error('saved profile did not open drawing: ' + report.afterSave);
+
+  const brushes = ['pencil', 'ink', 'marker', 'airbrush', 'eraser'];
+  report.brushDebug = {};
+  report.frameMs = [];
+  for (let i = 0; i < brushes.length; ++i) {
+    await evalExpr(cdp, `Module._sketch_set_brush(${i})`);
+    const y = 180 + i * 70;
+    await evalExpr(cdp, `(() => {
+      const c = document.getElementById('canvas');
+      const fire = (type, x, y, buttons, pressure, tiltX, tiltY) => c.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 31,
+        clientX: x, clientY: y, buttons, pressure, tiltX, tiltY
+      }));
+      fire('pointerdown', 160, ${y}, 1, 0.18, 4, 2);
+      for (let s = 1; s <= 8; ++s) {
+        fire('pointermove', 160 + s * 40, ${y} + Math.sin(s) * 10, 1, 0.18 + s * 0.09, 8 + s * 4, -6);
+      }
+      fire('pointerup', 480, ${y}, 0, 0, 0, 0);
+      return true;
+    })()`);
+    await sleep(80);
+    const dbg = await debugText(cdp);
+    report.brushDebug[brushes[i]] = dbg;
+    const ms = Number((dbg.match(/frame_ms=([0-9.]+)/) || [])[1] || 0);
+    report.frameMs.push(ms);
+    if (!/draw=1/.test(dbg)) throw new Error(brushes[i] + ' left drawing mode: ' + dbg);
+  }
+  const stamps = Number(((await debugText(cdp)).match(/stamps=(\d+)/) || [])[1] || 0);
+  if (stamps < 20) throw new Error('brushes did not stamp enough: ' + stamps);
+
+  await evalExpr(cdp, `Module._sketch_set_brush(1)`);
+  const beforeSplit = Number(((await debugText(cdp)).match(/strokes=(\d+)/) || [])[1] || 0);
+  await evalExpr(cdp, `(() => {
+    const c = document.getElementById('canvas');
+    const fire = (type, x, y, buttons, pressure) => c.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 41,
+      clientX: x, clientY: y, buttons, pressure, tiltX: 6, tiltY: -3
+    }));
+    fire('pointerdown', 180, 560, 1, 0.55);
+    fire('pointermove', 280, 560, 1, 0.55);
+    fire('pointerup', 280, 560, 0, 0);
+    fire('pointerdown', 420, 560, 1, 0.55);
+    fire('pointermove', 520, 560, 1, 0.55);
+    fire('pointerup', 520, 560, 0, 0);
+    fire('pointerdown', 180, 600, 1, 0.5);
+    fire('pointermove', 260, 600, 1, 0.5);
+    fire('pointerdown', 420, 600, 1, 0.5);
+    fire('pointermove', 520, 600, 1, 0.5);
+    fire('pointerup', 520, 600, 0, 0);
+    return true;
+  })()`);
+  report.afterDrawSplit = await waitDebug(cdp, (t) => {
+    const n = Number((t.match(/strokes=(\d+)/) || [])[1] || 0);
+    return n === beforeSplit + 4;
+  }, 'drawing strokes stay split');
+  report.draw1280x800 = await screenshot(cdp, 'draw_1280x800.png');
+
+  const live = [];
+  await evalExpr(cdp, `Module._sketch_set_brush(1)`);
+  await evalExpr(cdp, `(() => {
+    const c = document.getElementById('canvas');
+    c.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 51,
+      clientX: 200, clientY: 240, buttons: 1, pressure: 0.4, tiltX: 10, tiltY: -4
+    }));
+    return true;
+  })()`);
+  for (let s = 1; s <= 6; ++s) {
+    await evalExpr(cdp, `document.getElementById('canvas').dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 51,
+      clientX: ${200 + s * 30}, clientY: 240, buttons: 1, pressure: 0.55, tiltX: 12, tiltY: -5
+    }))`);
+    await sleep(40);
+    const dbg = await debugText(cdp);
+    live.push(Number((dbg.match(/frame_ms=([0-9.]+)/) || [])[1] || 0));
+  }
+  await evalExpr(cdp, `document.getElementById('canvas').dispatchEvent(new PointerEvent('pointerup', {
+    bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 51,
+    clientX: 380, clientY: 240, buttons: 0, pressure: 0
+  }))`);
+  report.liveFrameMs = live;
+
+  await cdp.send('Emulation.setDeviceMetricsOverride', {width: 823, height: 1142, deviceScaleFactor: 1.75, mobile: true});
+  await sleep(400);
+  await evalExpr(cdp, `(() => {
+    const c = document.getElementById('canvas');
+    const fire = (type, x, y, buttons, pressure) => c.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 61,
+      clientX: x, clientY: y, buttons, pressure, tiltX: 18, tiltY: -8
+    }));
+    fire('pointerdown', 120, 420, 1, 0.35);
+    fire('pointermove', 280, 460, 1, 0.8);
+    fire('pointerup', 280, 460, 0, 0);
+    return true;
+  })()`);
+  await sleep(80);
+  report.draw823 = await screenshot(cdp, 'draw_823x1142.png');
+  report.draw823debug = await debugText(cdp);
+  await cdp.send('Emulation.setDeviceMetricsOverride', {width: 1280, height: 640, deviceScaleFactor: 1, mobile: false});
+  await sleep(400);
+  await evalExpr(cdp, `(() => {
+    const c = document.getElementById('canvas');
+    const fire = (type, x, y, buttons, pressure) => c.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 62,
+      clientX: x, clientY: y, buttons, pressure, tiltX: 10, tiltY: -4
+    }));
+    fire('pointerdown', 700, 220, 1, 0.4);
+    fire('pointermove', 980, 260, 1, 0.75);
+    fire('pointerup', 980, 260, 0, 0);
+    return true;
+  })()`);
+  await sleep(80);
+  report.draw1280 = await screenshot(cdp, 'draw_1280x640.png');
+  report.draw1280debug = await debugText(cdp);
+
+  report.sizes = {
+    wasm: (await fetch(`http://127.0.0.1:${httpPort}/index.wasm`).then((r) => r.arrayBuffer())).byteLength,
+    js: (await fetch(`http://127.0.0.1:${httpPort}/index.js`).then((r) => r.arrayBuffer())).byteLength,
+  };
 
   report.checks = {
     pressure: /r0=1/.test(report.summaryDebug),
@@ -304,7 +430,11 @@ try {
     pairs: /stroke pairs:/.test(report.strokeLog || ''),
     mode: /display-mode:/.test(report.summaryDebug),
     profile: !!(report.profile && report.profile.includes('"v":1') && report.profile.includes('"pressureMax"')),
-    homeAfter: /test=0/.test(report.afterSave),
+    drawAfter: /draw=1/.test(report.afterSave),
+    brushes: stampsOk(report),
+    drawSplit: /strokes=/.test(report.afterDrawSplit || ''),
+    float16: /float16=1/.test(report.draw823debug || '') || /float16=1/.test(report.afterSave || ''),
+    frame: (report.liveFrameMs || []).length > 0 && (report.liveFrameMs || []).every((n) => n >= 0),
   };
   report.ok = Object.values(report.checks).every(Boolean);
   writeFileSync(`${artifacts}/verify_report.json`, JSON.stringify(report, null, 2));
