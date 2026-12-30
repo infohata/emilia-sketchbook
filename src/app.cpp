@@ -5,6 +5,7 @@
 #include "app.h"
 
 #include "app_name.h"
+#include "canvas.h"
 #include "pen.h"
 #include "probe.h"
 
@@ -18,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -117,7 +119,7 @@ App::App(bool start_in_test) : test_mode_(start_in_test) {
 #else
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
 #endif
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
@@ -154,11 +156,24 @@ App::App(bool start_in_test) : test_mode_(start_in_test) {
     ImGui_ImplOpenGL3_Init("#version 130");
 #endif
     probe_run_web();
+    canvas_ = new Canvas();
+    if (!canvas_->init()) {
+        delete canvas_;
+        canvas_ = nullptr;
+        return;
+    }
+    load_profile();
     if (start_in_test) begin_step(0);
+    else enter_draw();
     ok_ = true;
 }
 
 App::~App() {
+    if (canvas_ != nullptr) {
+        canvas_->shutdown();
+        delete canvas_;
+        canvas_ = nullptr;
+    }
     if (ok_) {
         ImGui_ImplOpenGL3_Shutdown();
         ImGui_ImplSDL3_Shutdown();
@@ -272,6 +287,10 @@ void App::consume_pen() {
     int n = 0;
     while (pen_pop(e)) {
         ++n;
+        if (draw_mode_ && !test_mode_) {
+            handle_draw_event(e);
+            continue;
+        }
         if (e.pointer_type == PointerKind::pen) {
             const Uint64 now_ms = SDL_GetTicks();
             if (e.phase == PenPhase::hover) {
@@ -670,6 +689,8 @@ void App::draw_summary() {
     ImGui::Dummy(ImVec2(32, 24));
     ImGui::SameLine();
     ImGui::TextUnformatted("Send this screenshot to Dad");
+    ImGui::Dummy(ImVec2(0, 6));
+    if (dark_button("Let's draw!", 180, 40)) enter_draw();
     ImGui::SetWindowFontScale(1.0f);
     if (!profile_saved_) save_profile();
 }
@@ -677,13 +698,14 @@ void App::draw_summary() {
 void App::save_profile() {
     const PenStats& s = pen_stats();
     const char* eraser = result_[4] == 1 ? "yes" : result_[4] == 2 ? "skipped" : "no";
-    char json[384];
+    char json[448];
     std::snprintf(json, sizeof(json),
                   "{\"v\":1,\"pressureMin\":%.4f,\"pressureMax\":%.4f,\"tilt\":%s,\"hover\":%s,"
-                  "\"sideButton\":%s,\"eraser\":\"%s\",\"touch\":%s}",
+                  "\"sideButton\":%s,\"eraser\":\"%s\",\"touch\":%s,\"penSeen\":%s}",
                   static_cast<double>(s.min_pressure), static_cast<double>(s.max_pressure),
                   result_[1] == 1 ? "true" : "false", result_[2] == 1 ? "true" : "false",
-                  result_[3] == 1 ? "true" : "false", eraser, result_[5] == 1 ? "true" : "false");
+                  result_[3] == 1 ? "true" : "false", eraser, result_[5] == 1 ? "true" : "false",
+                  s.seen_pen ? "true" : "false");
 #ifdef __EMSCRIPTEN__
     EM_ASM({
         if (window.sketchSaveProfile) window.sketchSaveProfile(UTF8ToString($0));
@@ -736,8 +758,8 @@ void App::draw_test() {
     ImGui::Begin("Pen setup", nullptr, card_flags);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 18);
     const float btn_h = step_ == 7 ? 32.0f : 40.0f;
-    if (dark_button("Home", 88, btn_h)) {
-        test_mode_ = false;
+    if (dark_button("Draw", 88, btn_h)) {
+        enter_draw();
         stroking = false;
     }
     ImGui::SameLine();
@@ -785,7 +807,222 @@ void App::draw_test() {
 #endif
 }
 
+void App::load_profile() {
+    char json[512] = "";
+#ifdef __EMSCRIPTEN__
+    EM_ASM({
+        const text = window.sketchLoadProfile ? window.sketchLoadProfile() : "";
+        stringToUTF8(text, $0, 512);
+    }, json);
+#endif
+    if (json[0] == 0) {
+        finger_draws_ = true;
+        return;
+    }
+    auto flag = [&](const char* key) {
+        const char* at = std::strstr(json, key);
+        return at != nullptr && std::strstr(at, "true") != nullptr &&
+               std::strstr(at, "true") < at + 24;
+    };
+    const char* pmin = std::strstr(json, "\"pressureMin\":");
+    const char* pmax = std::strstr(json, "\"pressureMax\":");
+    if (pmin) pressure_min_ = std::strtof(pmin + 14, nullptr);
+    if (pmax) pressure_max_ = std::strtof(pmax + 14, nullptr);
+    profile_hover_ = flag("\"hover\":");
+    profile_side_button_ = flag("\"sideButton\":");
+    profile_pen_seen_ = flag("\"penSeen\":") || pressure_max_ > 0.0f;
+    finger_draws_ = !profile_pen_seen_;
+    if (canvas_) {
+        canvas_->set_pressure_range(pressure_min_, pressure_max_ > 0 ? pressure_max_ : 1.0f);
+        canvas_->set_side_eraser(profile_side_button_);
+    }
+}
+
+void App::set_brush(int kind) {
+    if (canvas_ && kind >= 0 && kind <= 4) canvas_->set_brush(static_cast<BrushKind>(kind));
+}
+
+void App::clear_canvas() {
+    if (canvas_) canvas_->clear();
+}
+
+void App::enter_draw() {
+    test_mode_ = false;
+    draw_mode_ = true;
+    clear_confirm_ = false;
+    load_profile();
+}
+
+void App::handle_draw_event(const PenEvent& e) {
+    if (canvas_ == nullptr) return;
+    const bool ui = ImGui::GetCurrentContext() && ImGui::GetIO().WantCaptureMouse;
+    if (e.pointer_type == PointerKind::pen || (finger_draws_ && e.pointer_type == PointerKind::touch)) {
+        if (e.pointer_type == PointerKind::pen) profile_pen_seen_ = true;
+        if (e.phase == PenPhase::hover) {
+            hovering_ = profile_hover_;
+            hover_x_ = e.x;
+            hover_y_ = e.y;
+            return;
+        }
+        if (e.phase == PenPhase::leave || e.phase == PenPhase::up) {
+            hovering_ = false;
+            canvas_->end_stroke();
+            return;
+        }
+        if (ui && e.phase == PenPhase::down) return;
+        const float pressure = e.pressure > 0 ? e.pressure : ((e.buttons & 1) ? 0.5f : 0.0f);
+        if (e.phase == PenPhase::down) {
+            hovering_ = false;
+            canvas_->begin_stroke(e.x, e.y, pressure, e.tilt_x, e.tilt_y, e.buttons);
+        } else if (e.phase == PenPhase::move) {
+            const bool contact = (e.buttons & 1) != 0 && pressure > 0.0f;
+            if (!contact) {
+                canvas_->end_stroke();
+                hovering_ = profile_hover_;
+                hover_x_ = e.x;
+                hover_y_ = e.y;
+            } else if (!canvas_->stroking()) {
+                canvas_->begin_stroke(e.x, e.y, pressure, e.tilt_x, e.tilt_y, e.buttons);
+            } else {
+                canvas_->add_point(e.x, e.y, pressure, e.tilt_x, e.tilt_y, e.buttons);
+            }
+        }
+        return;
+    }
+    if (e.pointer_type != PointerKind::touch) return;
+    if (e.phase == PenPhase::down) {
+        if (finger_id_ < 0) {
+            finger_id_ = e.pointer_id;
+            finger_x_ = e.x;
+            finger_y_ = e.y;
+        } else if (finger2_id_ < 0 && e.pointer_id != finger_id_) {
+            finger2_id_ = e.pointer_id;
+            finger2_x_ = e.x;
+            finger2_y_ = e.y;
+        }
+    } else if (e.phase == PenPhase::move) {
+        if (finger_id_ >= 0 && finger2_id_ >= 0) {
+            const float ox = finger_x_, oy = finger_y_, px = finger2_x_, py = finger2_y_;
+            if (e.pointer_id == finger_id_) {
+                finger_x_ = e.x;
+                finger_y_ = e.y;
+            } else if (e.pointer_id == finger2_id_) {
+                finger2_x_ = e.x;
+                finger2_y_ = e.y;
+            }
+            const float old_d = std::hypot(px - ox, py - oy);
+            const float new_d = std::hypot(finger2_x_ - finger_x_, finger2_y_ - finger_y_);
+            const float old_a = std::atan2(py - oy, px - ox);
+            const float new_a = std::atan2(finger2_y_ - finger_y_, finger2_x_ - finger_x_);
+            const float cx = (finger_x_ + finger2_x_) * 0.5f;
+            const float cy = (finger_y_ + finger2_y_) * 0.5f;
+            if (old_d > 8.0f) canvas_->zoom_rotate(new_d / old_d, new_a - old_a, cx, cy);
+        } else if (e.pointer_id == finger_id_) {
+            canvas_->pan_by(e.x - finger_x_, e.y - finger_y_);
+            finger_x_ = e.x;
+            finger_y_ = e.y;
+        }
+    } else if (e.phase == PenPhase::up || e.phase == PenPhase::leave) {
+        if (e.pointer_id == finger_id_) {
+            finger_id_ = finger2_id_;
+            finger_x_ = finger2_x_;
+            finger_y_ = finger2_y_;
+            finger2_id_ = -1;
+        } else if (e.pointer_id == finger2_id_) {
+            finger2_id_ = -1;
+        }
+    }
+}
+
+void App::draw_canvas_ui() {
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const bool short_view = vp->WorkSize.y < 700.0f;
+    const bool narrow = vp->WorkSize.x < 900.0f;
+    const float bar_h = short_view ? 152.0f : (narrow ? 278.0f : 160.0f);
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 8.0f, vp->WorkPos.y + vp->WorkSize.y - bar_h - 8.0f));
+    ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x - 16.0f, bar_h));
+    ImGui::Begin("tools", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
+    const char* names[] = {"Pencil", "Ink", "Marker", "Airbrush", "Eraser"};
+    const float btn_h = short_view ? 34.0f : 42.0f;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const int per_row = narrow ? 4 : 7;
+    const float btn_w = std::min(118.0f, (avail - 8.0f * static_cast<float>(per_row)) / static_cast<float>(per_row));
+    auto tool_button = [&](const char* label, int brush, bool action_clear, bool action_setup) {
+        const bool on = brush >= 0 && canvas_ && static_cast<int>(canvas_->brush()) == brush;
+        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.28f, 0.36f, 1));
+        if (dark_button(label, btn_w, btn_h)) {
+            if (canvas_ && brush >= 0) canvas_->set_brush(static_cast<BrushKind>(brush));
+            if (action_clear) clear_confirm_ = true;
+            if (action_setup) {
+                test_mode_ = true;
+                draw_mode_ = false;
+                begin_step(0);
+                pen_reset_stats();
+            }
+        }
+        if (on) ImGui::PopStyleColor();
+    };
+    for (int i = 0; i < 5; ++i) {
+        if (i && i % per_row != 0) ImGui::SameLine();
+        tool_button(names[i], i, false, false);
+    }
+    if (!narrow) ImGui::SameLine();
+    tool_button("Clear", -1, true, false);
+    ImGui::SameLine();
+    tool_button("Setup", -1, false, true);
+
+    float size = canvas_ ? canvas_->size() : 10.0f;
+    float opacity = canvas_ ? canvas_->opacity() : 1.0f;
+    ImGui::SetNextItemWidth(std::min(220.0f, ImGui::GetContentRegionAvail().x * 0.45f));
+    if (ImGui::SliderFloat("Size", &size, 2.0f, 48.0f, "%.0f") && canvas_) canvas_->set_size(size);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(std::min(220.0f, ImGui::GetContentRegionAvail().x * 0.7f));
+    if (ImGui::SliderFloat("Opacity", &opacity, 0.1f, 1.0f, "%.2f") && canvas_) canvas_->set_opacity(opacity);
+
+    static const CanvasColor swatches[] = {
+        {0.12f, 0.11f, 0.14f, 1}, {0.45f, 0.45f, 0.48f, 1}, {0.86f, 0.22f, 0.24f, 1},
+        {0.93f, 0.52f, 0.16f, 1}, {0.95f, 0.80f, 0.18f, 1}, {0.28f, 0.66f, 0.32f, 1},
+        {0.16f, 0.58f, 0.62f, 1}, {0.22f, 0.40f, 0.82f, 1}, {0.52f, 0.30f, 0.74f, 1},
+        {0.55f, 0.34f, 0.20f, 1},
+    };
+    for (int i = 0; i < 10; ++i) {
+        if (i) ImGui::SameLine();
+        ImGui::PushID(i);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(swatches[i].r, swatches[i].g, swatches[i].b, 1));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(swatches[i].r, swatches[i].g, swatches[i].b, 1));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(swatches[i].r, swatches[i].g, swatches[i].b, 1));
+        if (ImGui::Button("##c", ImVec2(short_view ? 28.0f : 34.0f, short_view ? 28.0f : 34.0f)) && canvas_)
+            canvas_->set_color(swatches[i]);
+        ImGui::PopStyleColor(3);
+        ImGui::PopID();
+    }
+    ImGui::End();
+
+    if (clear_confirm_) {
+        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.4f),
+                                ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::Begin("clear-confirm", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove);
+        ImGui::TextUnformatted("Clear the whole page?");
+        if (dark_button("Yes, clear", 140, 40) && canvas_) {
+            canvas_->clear();
+            clear_confirm_ = false;
+        }
+        ImGui::SameLine();
+        if (light_button("Keep drawing", 160, 40)) clear_confirm_ = false;
+        ImGui::End();
+    }
+
+    if (profile_hover_ && hovering_) {
+        ImDrawList* draw = ImGui::GetForegroundDrawList();
+        const float r = canvas_ ? canvas_->preview_radius() : 8.0f;
+        draw->AddCircle(ImVec2(hover_x_, hover_y_), r, IM_COL32(40, 90, 110, 180), 0, 2.0f);
+    }
+}
+
 bool App::frame() {
+    const Uint64 started = SDL_GetTicksNS();
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         ImGui_ImplSDL3_ProcessEvent(&event);
@@ -794,23 +1031,38 @@ bool App::frame() {
         if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) return false;
     }
     consume_pen();
+    if (draw_mode_ && canvas_) canvas_->airbrush_tick(ImGui::GetIO().DeltaTime > 0 ? ImGui::GetIO().DeltaTime : 0.016f);
 
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
     if (test_mode_) draw_test();
     else {
-        draw_home();
-        std::snprintf(debug_, sizeof(debug_), "test=0 name=%s\n", kAppName);
+        draw_mode_ = true;
+        draw_canvas_ui();
+        std::snprintf(debug_, sizeof(debug_),
+                      "draw=1 brush=%d size=%.1f opacity=%.2f strokes=%d stamps=%d layers=%d "
+                      "float16=%d zoom=%.2f frame_ms=%.2f hover_preview=%d finger_draws=%d\n",
+                      canvas_ ? static_cast<int>(canvas_->brush()) : -1, canvas_ ? canvas_->size() : 0.0f,
+                      canvas_ ? canvas_->opacity() : 0.0f, canvas_ ? canvas_->stroke_count() : 0,
+                      canvas_ ? canvas_->stamp_count() : 0, canvas_ ? canvas_->layer_count() : 0,
+                      canvas_ && canvas_->float16() ? 1 : 0, canvas_ ? canvas_->zoom() : 1.0f,
+                      static_cast<double>(frame_ms_), profile_hover_ ? 1 : 0, finger_draws_ ? 1 : 0);
     }
     ImGui::Render();
 
     int w = 0, h = 0;
     SDL_GetWindowSizeInPixels(window_, &w, &h);
+    int css_w = 0, css_h = 0;
+    SDL_GetWindowSize(window_, &css_w, &css_h);
+    const float dpr = css_w > 0 ? static_cast<float>(w) / static_cast<float>(css_w) : 1.0f;
+    if (canvas_) canvas_->resize(w, h, dpr, static_cast<float>(css_w), static_cast<float>(css_h));
     glViewport(0, 0, w, h);
     glClearColor(0.98f, 0.96f, 0.93f, 1);
     glClear(GL_COLOR_BUFFER_BIT);
+    if (!test_mode_ && canvas_) canvas_->composite();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     SDL_GL_SwapWindow(window_);
+    frame_ms_ = static_cast<float>(SDL_GetTicksNS() - started) / 1.0e6f;
     return true;
 }

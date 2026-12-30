@@ -43,11 +43,26 @@ EMSCRIPTEN_KEEPALIVE
 const char* sketch_debug() {
     return g_app ? g_app->debug_text() : "";
 }
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void sketch_set_brush(int kind) {
+    if (g_app) g_app->set_brush(kind);
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void sketch_clear() {
+    if (g_app) g_app->clear_canvas();
+}
 }
 
 #ifdef __EMSCRIPTEN__
 int main() try {
     static App app(url_wants_setup());
+    // First launch and ?test open setup. A saved profile opens the drawing canvas.
     if (!app.ok()) throw std::runtime_error(std::string("No window: ") + SDL_GetError());
     g_app = &app;
     emscripten_set_main_loop([] { app.frame(); }, 0, false);
