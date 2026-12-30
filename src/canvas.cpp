@@ -13,6 +13,7 @@
 
 #ifdef __EMSCRIPTEN__
 #include <GLES3/gl3.h>
+#include <emscripten/emscripten.h>
 #endif
 
 namespace {
@@ -73,7 +74,7 @@ const char* kBlitVs =
     "uniform vec2 u_view;\n"
     "out vec2 v_uv;\n"
     "void main() {\n"
-    "  vec2 screen = (a_pos * 0.5 + 0.5) * u_view;\n"
+    "  vec2 screen = vec2((a_pos.x * 0.5 + 0.5) * u_view.x, (0.5 - a_pos.y * 0.5) * u_view.y);\n"
     "  vec2 mid = u_view * 0.5;\n"
     "  vec2 p = screen - mid - u_pan;\n"
     "  float c = cos(-u_rot), s = sin(-u_rot);\n"
@@ -201,11 +202,27 @@ bool Canvas::make_target(CanvasLayer& layer, int w, int h) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     float16_ = true;
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+#ifdef __EMSCRIPTEN__
+    const int float_ok = EM_ASM_INT({
+        const canvas = Module.canvas;
+        const gl = canvas && canvas.getContext('webgl2');
+        return gl && gl.getExtension('EXT_color_buffer_float') && gl.getExtension('EXT_float_blend') ? 1 : 0;
+    });
+    if (!float_ok) float16_ = false;
+#endif
+    if (float16_) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+    } else {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    }
     glGenFramebuffers(1, &layer.fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, layer.fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, layer.tex, 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        if (!float16_) {
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            return false;
+        }
         float16_ = false;
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, layer.tex, 0);
