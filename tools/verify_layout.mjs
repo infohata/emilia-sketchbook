@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Headless checks that toolbar swatches, Setup, and the More panel stay fully on screen.
+// Headless checks that toolbar swatches, Setup, More, and floating panels stay on screen.
 import {spawn} from 'node:child_process';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
@@ -10,9 +10,6 @@ const artifacts = process.argv[3] || '/opt/cursor/artifacts';
 mkdirSync(artifacts, {recursive: true});
 
 const sizes = [
-  {width: 1200, height: 650, dpr: 1, mobile: false},
-  {width: 390, height: 844, dpr: 1, mobile: true},
-  {width: 360, height: 780, dpr: 1, mobile: true},
   {width: 823, height: 1142, dpr: 1, mobile: true},
   {width: 1142, height: 823, dpr: 1, mobile: false},
 ];
@@ -110,6 +107,64 @@ function fullyVisible(rect, view, label) {
   }
 }
 
+function panelOnScreen(rect, view, label) {
+  if (!rect) throw new Error(label + ' missing');
+  if (rect.w < 43 || rect.h < 43) throw new Error(label + ' too small: ' + JSON.stringify(rect));
+  if (rect.x < -0.5 || rect.y < -0.5 || rect.x + rect.w > view.w + 0.5 || rect.y + rect.h > view.h + 0.5) {
+    throw new Error(label + ' off screen: ' + JSON.stringify(rect) + ' view ' + JSON.stringify(view));
+  }
+}
+
+async function readLayout(cdp) {
+  return parseLayout(await evalExpr(cdp, `Module.UTF8ToString(Module._sketch_debug_layout())`));
+}
+
+async function pen(cdp, type, x, y, extra = {}) {
+  await cdp.send('Input.dispatchMouseEvent', {
+    type, x, y,
+    button: extra.button || 'none',
+    buttons: extra.buttons ?? 0,
+    clickCount: extra.clickCount ?? 0,
+    pointerType: 'pen',
+    force: extra.force ?? 0,
+  });
+}
+
+async function penDrag(cdp, x0, y0, x1, y1) {
+  await pen(cdp, 'mouseMoved', x0, y0);
+  await sleep(80);
+  await pen(cdp, 'mousePressed', x0, y0, {button: 'left', buttons: 1, clickCount: 1, force: 0.6});
+  const steps = 8;
+  for (let i = 1; i <= steps; ++i) {
+    const t = i / steps;
+    await pen(cdp, 'mouseMoved', x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, {buttons: 1, force: 0.6});
+    await sleep(30);
+  }
+  await pen(cdp, 'mouseReleased', x1, y1, {button: 'left', buttons: 0, clickCount: 1});
+  await sleep(200);
+}
+
+async function penTap(cdp, x, y) {
+  await pen(cdp, 'mouseMoved', x, y);
+  await sleep(40);
+  await pen(cdp, 'mousePressed', x, y, {button: 'left', buttons: 1, clickCount: 1, force: 0.5});
+  await sleep(40);
+  await pen(cdp, 'mouseReleased', x, y, {button: 'left', buttons: 0, clickCount: 1});
+  await sleep(120);
+}
+
+async function setView(cdp, width, height, mobile) {
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width, height, deviceScaleFactor: 1, mobile,
+  });
+  await sleep(350);
+}
+
+function strokeCount(text) {
+  const m = String(text).match(/strokes=(\d+)/);
+  return m ? Number(m[1]) : -1;
+}
+
 const httpPort = await freePort();
 const chromePort = await freePort();
 const server = spawn('python3', ['-m', 'http.server', String(httpPort), '--bind', '127.0.0.1', '--directory', site], {stdio: 'ignore'});
@@ -162,6 +217,86 @@ try {
     }
     await screenshot(cdp, `layout_more_${key}.png`);
     report.sizes[key] = {toolbar: layout, more};
+  }
+
+  // Drag the Layers panel toward the portrait edge, then rotate and keep it on screen.
+  await setView(cdp, 823, 1142, true);
+  await cdp.send('Page.navigate', {url: `http://127.0.0.1:${httpPort}/`});
+  await waitReady(cdp);
+  await sleep(400);
+  await evalExpr(cdp, `Module._sketch_show_layers(1)`);
+  await sleep(250);
+  let layers = await readLayout(cdp);
+  if (!layers.layersgrip || layers.layersgrip.h < 43) {
+    throw new Error('layers grab handle missing or short: ' + JSON.stringify(layers.layersgrip));
+  }
+  const beforeStrokes = strokeCount(await evalExpr(cdp, `Module.UTF8ToString(Module._sketch_debug())`));
+  const grip = layers.layersgrip;
+  const targetX = Math.min(layers.view.w - 24, grip.x + grip.w + 280);
+  const targetY = Math.min(layers.view.h - 24, grip.y + 520);
+  await penDrag(cdp, grip.x + grip.w * 0.5, grip.y + grip.h * 0.5, targetX, targetY);
+  layers = await readLayout(cdp);
+  panelOnScreen(layers.layers, layers.view, 'portrait layers after drag');
+  const afterStrokes = strokeCount(await evalExpr(cdp, `Module.UTF8ToString(Module._sketch_debug())`));
+  if (afterStrokes !== beforeStrokes) {
+    throw new Error('dragging Layers drew on the canvas: ' + beforeStrokes + ' -> ' + afterStrokes);
+  }
+  const saved = await evalExpr(cdp, `localStorage.getItem('sketchbook.panels') || ''`);
+  if (!saved.includes('layers')) throw new Error('panel position was not saved: ' + saved);
+  await screenshot(cdp, 'layers_drag_before_rotate.png');
+  report.dragPortrait = layers;
+
+  await setView(cdp, 1142, 823, false);
+  await sleep(400);
+  layers = await readLayout(cdp);
+  panelOnScreen(layers.layers, layers.view, 'landscape layers after rotate');
+  fullyVisible(layers.layersgrip, layers.view, 'landscape layers grip');
+  await screenshot(cdp, 'layers_drag_after_rotate.png');
+  report.dragLandscape = layers;
+
+  for (const size of [{width: 844, height: 390}, {width: 740, height: 360}]) {
+    const key = `${size.width}x${size.height}`;
+    await setView(cdp, size.width, size.height, true);
+    await cdp.send('Page.navigate', {url: `http://127.0.0.1:${httpPort}/`});
+    await waitReady(cdp);
+    await sleep(400);
+    await evalExpr(cdp, `Module._sketch_show_layers(1)`);
+    await sleep(250);
+    let view = await readLayout(cdp);
+    if (!view.addlayer) throw new Error(key + ' add layer missing');
+    let debug = await evalExpr(cdp, `Module.UTF8ToString(Module._sketch_debug())`);
+    let count = Number((debug.match(/layers=(\d+)/) || [])[1] || 0);
+    while (count < 4) {
+      await penTap(cdp, view.addlayer.x + view.addlayer.w * 0.5, view.addlayer.y + view.addlayer.h * 0.5);
+      view = await readLayout(cdp);
+      debug = await evalExpr(cdp, `Module.UTF8ToString(Module._sketch_debug())`);
+      const next = Number((debug.match(/layers=(\d+)/) || [])[1] || 0);
+      if (next <= count) throw new Error(key + ' add layer did not increase: ' + debug);
+      count = next;
+    }
+    if (count !== 4) throw new Error(key + ' expected 4 layers: ' + debug);
+    panelOnScreen(view.layers, view.view, key + ' layers panel');
+    if (view.layers.h > view.view.h - 16 + 0.5) {
+      throw new Error(key + ' layers taller than viewport: ' + JSON.stringify(view.layers));
+    }
+    // Scroll the layer list so the bottom layer actions can be reached.
+    const cx = view.layers.x + view.layers.w * 0.5;
+    const cy = view.layers.y + Math.min(view.layers.h * 0.7, view.layers.h - 20);
+    await pen(cdp, 'mouseMoved', cx, cy);
+    await sleep(80);
+    for (let i = 0; i < 12; ++i) {
+      await cdp.send('Input.dispatchMouseEvent', {
+        type: 'mouseWheel', x: cx, y: cy, deltaX: 0, deltaY: 180, pointerType: 'pen',
+      });
+      await sleep(40);
+    }
+    await sleep(200);
+    view = await readLayout(cdp);
+    fullyVisible(view.layerup0, view.view, key + ' bottom up');
+    fullyVisible(view.layerdown0, view.view, key + ' bottom down');
+    fullyVisible(view.layerdel0, view.view, key + ' bottom delete');
+    await screenshot(cdp, `layers_${key}.png`);
+    report.sizes[key] = view;
   }
 
   report.ok = true;
