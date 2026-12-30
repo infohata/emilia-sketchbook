@@ -56,7 +56,7 @@ const char* kStampFs =
     "  float a = 1.0 - smoothstep(u_hardness, 1.0, d);\n"
     "  if (d > 1.0) discard;\n"
     "  float alpha = u_color.a * a;\n"
-    "  if (u_erase > 0.5) o_color = vec4(0.98, 0.96, 0.93, alpha);\n"
+    "  if (u_erase > 0.5) o_color = vec4(0.0, 0.0, 0.0, alpha);\n"
     "  else o_color = vec4(u_color.rgb * alpha, alpha);\n"
     "}\n";
 
@@ -102,11 +102,12 @@ const char* kBlitFs =
     "}\n"
     "void main() {\n"
     "  vec4 src = texture(u_tex, v_uv);\n"
+    "  src *= u_opacity;\n"
     "  if (u_paper < 0.5) { o_color = src; return; }\n"
     "  vec3 paper = vec3(0.98, 0.96, 0.93);\n"
     "  vec3 rgb = src.rgb + paper * (1.0 - src.a);\n"
     "  rgb = vec3(tone(rgb.r), tone(rgb.g), tone(rgb.b));\n"
-    "  o_color = vec4(rgb, 1.0) * u_opacity;\n"
+    "  o_color = vec4(rgb, 1.0);\n"
     "}\n";
 
 unsigned compile_shader(unsigned type, const char* src) {
@@ -160,6 +161,13 @@ bool Canvas::init() {
 void Canvas::shutdown() {
     for (CanvasLayer& layer : layers_) destroy_target(layer);
     layers_.clear();
+    if (scratch_fbo_) glDeleteFramebuffers(1, &scratch_fbo_);
+    if (scratch_tex_) glDeleteTextures(1, &scratch_tex_);
+    if (read_fbo_) glDeleteFramebuffers(1, &read_fbo_);
+    if (read_tex_) glDeleteTextures(1, &read_tex_);
+    scratch_fbo_ = scratch_tex_ = read_fbo_ = read_tex_ = 0;
+    undo_.clear();
+    redo_.clear();
     if (stamp_prog_) glDeleteProgram(stamp_prog_);
     if (blit_prog_) glDeleteProgram(blit_prog_);
     if (vbo_) glDeleteBuffers(1, &vbo_);
@@ -258,21 +266,42 @@ void Canvas::resize(int pixel_w, int pixel_h, float dpr, float css_w, float css_
             glUseProgram(0);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
         }
-        if (i < previous.size()) destroy_target(previous[i]);
+        if (i < previous.size()) {
+            layers_[i].visible = previous[i].visible;
+            layers_[i].opacity = previous[i].opacity;
+            std::memcpy(layers_[i].name, previous[i].name, sizeof(layers_[i].name));
+            destroy_target(previous[i]);
+        }
     }
+    if (scratch_fbo_) glDeleteFramebuffers(1, &scratch_fbo_);
+    if (scratch_tex_) glDeleteTextures(1, &scratch_tex_);
+    if (read_fbo_) glDeleteFramebuffers(1, &read_fbo_);
+    if (read_tex_) glDeleteTextures(1, &read_tex_);
+    scratch_fbo_ = scratch_tex_ = read_fbo_ = read_tex_ = 0;
 }
 
 void Canvas::clear() {
     if (!ok_ || layers_.empty()) return;
-    for (CanvasLayer& layer : layers_) {
-        if (!layer.fbo) continue;
-        glBindFramebuffer(GL_FRAMEBUFFER, layer.fbo);
-        glViewport(0, 0, pixel_w_, pixel_h_);
-        glClearColor(0, 0, 0, 0);
-        glClear(GL_COLOR_BUFFER_BIT);
-    }
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    begin_history();
+    dirty_x0_ = 0;
+    dirty_y0_ = 0;
+    dirty_x1_ = pixel_w_;
+    dirty_y1_ = pixel_h_;
+    clear_layer(active_layer_);
+    commit_history();
     stroking_ = false;
+}
+
+void Canvas::clear_layer(int index) {
+    if (index < 0 || index >= static_cast<int>(layers_.size())) return;
+    CanvasLayer& layer = layers_[static_cast<std::size_t>(index)];
+    if (!layer.fbo) return;
+    glBindFramebuffer(GL_FRAMEBUFFER, layer.fbo);
+    glViewport(0, 0, pixel_w_, pixel_h_);
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    dirty_save_ = true;
 }
 
 void Canvas::composite() {
@@ -280,6 +309,8 @@ void Canvas::composite() {
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, pixel_w_, pixel_h_);
     glDisable(GL_BLEND);
+    glClearColor(0.98f, 0.96f, 0.93f, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
     glUseProgram(blit_prog_);
     glBindVertexArray(vao_);
     glActiveTexture(GL_TEXTURE0);
@@ -289,14 +320,14 @@ void Canvas::composite() {
     glUniform1f(glGetUniformLocation(blit_prog_, "u_rot"), rot_);
     glUniform2f(glGetUniformLocation(blit_prog_, "u_view"), static_cast<float>(pixel_w_),
                 static_cast<float>(pixel_h_));
+    glUniform1f(glGetUniformLocation(blit_prog_, "u_paper"), 0);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     for (const CanvasLayer& layer : layers_) {
         if (!layer.visible || !layer.tex) continue;
         glBindTexture(GL_TEXTURE_2D, layer.tex);
         glUniform1f(glGetUniformLocation(blit_prog_, "u_opacity"), layer.opacity);
-        glUniform1f(glGetUniformLocation(blit_prog_, "u_paper"), 1);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     }
     glBindVertexArray(0);
     glUseProgram(0);
@@ -337,6 +368,7 @@ float Canvas::preview_radius() const { return std::max(2.0f, size_ * 0.5f); }
 void Canvas::begin_stroke(float x, float y, float pressure, float tilt_x, float tilt_y, int buttons) {
     float cx = 0, cy = 0;
     screen_to_canvas(x, y, &cx, &cy);
+    begin_history();
     stroking_ = true;
     last_x_ = smooth_x_ = cx;
     last_y_ = smooth_y_ = cy;
@@ -374,7 +406,10 @@ void Canvas::add_point(float x, float y, float pressure, float tilt_x, float til
     last_buttons_ = buttons;
 }
 
-void Canvas::end_stroke() { stroking_ = false; }
+void Canvas::end_stroke() {
+    if (stroking_) commit_history();
+    stroking_ = false;
+}
 
 void Canvas::airbrush_tick(float dt) {
     if (!stroking_ || active_brush(last_buttons_) != BrushKind::airbrush) return;
@@ -420,7 +455,8 @@ void Canvas::stamp(float x, float y, float pressure, float tilt_x, float tilt_y,
     glBindFramebuffer(GL_FRAMEBUFFER, layer.fbo);
     glViewport(0, 0, pixel_w_, pixel_h_);
     glEnable(GL_BLEND);
-    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    if (kind == BrushKind::eraser) glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
+    else glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glUseProgram(stamp_prog_);
     glBindVertexArray(vao_);
     glUniform2f(glGetUniformLocation(stamp_prog_, "u_center"), x * dpr_, y * dpr_);
@@ -436,6 +472,7 @@ void Canvas::stamp(float x, float y, float pressure, float tilt_x, float tilt_y,
     glUseProgram(0);
     glDisable(GL_BLEND);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    expand_dirty(x * dpr_, y * dpr_, std::max(rx, ry) * dpr_ + 2.0f);
     ++stamp_count_;
 }
 
@@ -456,4 +493,290 @@ void Canvas::zoom_rotate(float factor, float radians, float cx, float cy) {
 void Canvas::reset_view() {
     pan_x_ = pan_y_ = rot_ = 0;
     zoom_ = 1;
+}
+
+void Canvas::ensure_scratch() {
+    if (scratch_fbo_ || pixel_w_ <= 0) return;
+    glGenTextures(1, &scratch_tex_);
+    glBindTexture(GL_TEXTURE_2D, scratch_tex_);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, float16_ ? GL_RGBA16F : GL_RGBA, pixel_w_, pixel_h_, 0, GL_RGBA,
+                 float16_ ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &scratch_fbo_);
+    glBindFramebuffer(GL_FRAMEBUFFER, scratch_fbo_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, scratch_tex_, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+void Canvas::expand_dirty(float x, float y, float radius) {
+    const int x0 = std::max(0, static_cast<int>(std::floor(x - radius)));
+    const int y0 = std::max(0, static_cast<int>(std::floor(y - radius)));
+    const int x1 = std::min(pixel_w_, static_cast<int>(std::ceil(x + radius)));
+    const int y1 = std::min(pixel_h_, static_cast<int>(std::ceil(y + radius)));
+    if (!history_open_) return;
+    dirty_x0_ = std::min(dirty_x0_, x0);
+    dirty_y0_ = std::min(dirty_y0_, y0);
+    dirty_x1_ = std::max(dirty_x1_, x1);
+    dirty_y1_ = std::max(dirty_y1_, y1);
+}
+
+bool Canvas::read_rect(unsigned fbo, int x, int y, int w, int h, std::vector<unsigned char>& out) {
+    if (w <= 0 || h <= 0) return false;
+    out.assign(static_cast<std::size_t>(w * h * 4), 0);
+    if (!read_fbo_) {
+        glGenTextures(1, &read_tex_);
+        glBindTexture(GL_TEXTURE_2D, read_tex_);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, pixel_w_, pixel_h_, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glGenFramebuffers(1, &read_fbo_);
+        glBindFramebuffer(GL_FRAMEBUFFER, read_fbo_);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, read_tex_, 0);
+    }
+    // WebGL cannot always read RGBA16F as bytes, so copy through an RGBA8 target.
+    unsigned src_tex = 0;
+    for (const CanvasLayer& layer : layers_)
+        if (layer.fbo == fbo) src_tex = layer.tex;
+    if (fbo == scratch_fbo_) src_tex = scratch_tex_;
+    if (src_tex) {
+        glBindFramebuffer(GL_FRAMEBUFFER, read_fbo_);
+        glViewport(0, 0, pixel_w_, pixel_h_);
+        glDisable(GL_BLEND);
+        glUseProgram(blit_prog_);
+        glBindVertexArray(vao_);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, src_tex);
+        glUniform1i(glGetUniformLocation(blit_prog_, "u_tex"), 0);
+        glUniform2f(glGetUniformLocation(blit_prog_, "u_pan"), 0, 0);
+        glUniform1f(glGetUniformLocation(blit_prog_, "u_zoom"), 1);
+        glUniform1f(glGetUniformLocation(blit_prog_, "u_rot"), 0);
+        glUniform2f(glGetUniformLocation(blit_prog_, "u_view"), static_cast<float>(pixel_w_),
+                    static_cast<float>(pixel_h_));
+        glUniform1f(glGetUniformLocation(blit_prog_, "u_opacity"), 1);
+        glUniform1f(glGetUniformLocation(blit_prog_, "u_paper"), 0);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glBindVertexArray(0);
+        glUseProgram(0);
+    } else {
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, src_tex ? read_fbo_ : fbo);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    // GL origin is bottom-left; store rows top-down to match the canvas.
+    std::vector<unsigned char> raw(out.size());
+    glReadPixels(x, pixel_h_ - (y + h), w, h, GL_RGBA, GL_UNSIGNED_BYTE, raw.data());
+    for (int row = 0; row < h; ++row) {
+        const int src = (h - 1 - row) * w * 4;
+        std::memcpy(out.data() + row * w * 4, raw.data() + src, static_cast<std::size_t>(w * 4));
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    return true;
+}
+
+void Canvas::write_rect(int layer, int x, int y, int w, int h, const std::vector<unsigned char>& rgba) {
+    if (layer < 0 || layer >= static_cast<int>(layers_.size()) || w <= 0 || h <= 0) return;
+    std::vector<unsigned char> raw(rgba.size());
+    for (int row = 0; row < h; ++row) {
+        const int dst = (h - 1 - row) * w * 4;
+        std::memcpy(raw.data() + dst, rgba.data() + row * w * 4, static_cast<std::size_t>(w * 4));
+    }
+    glBindTexture(GL_TEXTURE_2D, layers_[static_cast<std::size_t>(layer)].tex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    if (float16_) {
+        std::vector<float> fp(raw.size());
+        for (std::size_t i = 0; i < raw.size(); ++i) fp[i] = raw[i] / 255.0f;
+        glTexSubImage2D(GL_TEXTURE_2D, 0, x, pixel_h_ - (y + h), w, h, GL_RGBA, GL_FLOAT, fp.data());
+    } else {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, x, pixel_h_ - (y + h), w, h, GL_RGBA, GL_UNSIGNED_BYTE, raw.data());
+    }
+}
+
+void Canvas::begin_history() {
+    if (!ok_ || layers_.empty() || history_open_) return;
+    ensure_scratch();
+    CanvasLayer& layer = layers_[static_cast<std::size_t>(active_layer_)];
+    glBindFramebuffer(GL_FRAMEBUFFER, scratch_fbo_);
+    glViewport(0, 0, pixel_w_, pixel_h_);
+    glDisable(GL_BLEND);
+    glUseProgram(blit_prog_);
+    glBindVertexArray(vao_);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, layer.tex);
+    glUniform1i(glGetUniformLocation(blit_prog_, "u_tex"), 0);
+    glUniform2f(glGetUniformLocation(blit_prog_, "u_pan"), 0, 0);
+    glUniform1f(glGetUniformLocation(blit_prog_, "u_zoom"), 1);
+    glUniform1f(glGetUniformLocation(blit_prog_, "u_rot"), 0);
+    glUniform2f(glGetUniformLocation(blit_prog_, "u_view"), static_cast<float>(pixel_w_),
+                static_cast<float>(pixel_h_));
+    glUniform1f(glGetUniformLocation(blit_prog_, "u_opacity"), 1);
+    glUniform1f(glGetUniformLocation(blit_prog_, "u_paper"), 0);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glBindVertexArray(0);
+    glUseProgram(0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    history_open_ = true;
+    dirty_x0_ = pixel_w_;
+    dirty_y0_ = pixel_h_;
+    dirty_x1_ = 0;
+    dirty_y1_ = 0;
+}
+
+void Canvas::trim_history() {
+    while ((!undo_.empty() && (undo_.size() > 40 || history_bytes_ > kHistoryBudget))) {
+        history_bytes_ -= undo_.front().before.size() + undo_.front().after.size();
+        undo_.erase(undo_.begin());
+    }
+}
+
+void Canvas::commit_history() {
+    if (!history_open_) return;
+    history_open_ = false;
+    if (dirty_x1_ <= dirty_x0_ || dirty_y1_ <= dirty_y0_) return;
+    HistoryStep step;
+    step.layer = active_layer_;
+    step.x = dirty_x0_;
+    step.y = dirty_y0_;
+    step.w = dirty_x1_ - dirty_x0_;
+    step.h = dirty_y1_ - dirty_y0_;
+    read_rect(scratch_fbo_, step.x, step.y, step.w, step.h, step.before);
+    read_rect(layers_[static_cast<std::size_t>(active_layer_)].fbo, step.x, step.y, step.w, step.h, step.after);
+    history_bytes_ += step.before.size() + step.after.size();
+    undo_.push_back(std::move(step));
+    for (HistoryStep& old : redo_) history_bytes_ -= old.before.size() + old.after.size();
+    redo_.clear();
+    trim_history();
+    dirty_save_ = true;
+}
+
+bool Canvas::undo() {
+    if (undo_.empty()) return false;
+    HistoryStep step = std::move(undo_.back());
+    undo_.pop_back();
+    write_rect(step.layer, step.x, step.y, step.w, step.h, step.before);
+    redo_.push_back(std::move(step));
+    dirty_save_ = true;
+    return true;
+}
+
+bool Canvas::redo() {
+    if (redo_.empty()) return false;
+    HistoryStep step = std::move(redo_.back());
+    redo_.pop_back();
+    write_rect(step.layer, step.x, step.y, step.w, step.h, step.after);
+    undo_.push_back(std::move(step));
+    dirty_save_ = true;
+    return true;
+}
+
+int Canvas::add_layer() {
+    if (static_cast<int>(layers_.size()) >= kMaxLayers || pixel_w_ <= 0) return -1;
+    CanvasLayer layer;
+    std::snprintf(layer.name, sizeof(layer.name), "Layer %d", static_cast<int>(layers_.size()) + 1);
+    if (!make_target(layer, pixel_w_, pixel_h_)) return -1;
+    layers_.push_back(layer);
+    active_layer_ = static_cast<int>(layers_.size()) - 1;
+    dirty_save_ = true;
+    return active_layer_;
+}
+
+bool Canvas::delete_layer(int index) {
+    if (layers_.size() <= 1 || index < 0 || index >= static_cast<int>(layers_.size())) return false;
+    destroy_target(layers_[static_cast<std::size_t>(index)]);
+    layers_.erase(layers_.begin() + index);
+    if (active_layer_ >= static_cast<int>(layers_.size())) active_layer_ = static_cast<int>(layers_.size()) - 1;
+    dirty_save_ = true;
+    return true;
+}
+
+bool Canvas::select_layer(int index) {
+    if (index < 0 || index >= static_cast<int>(layers_.size())) return false;
+    active_layer_ = index;
+    return true;
+}
+
+bool Canvas::set_layer_visible(int index, bool visible) {
+    if (index < 0 || index >= static_cast<int>(layers_.size())) return false;
+    layers_[static_cast<std::size_t>(index)].visible = visible;
+    dirty_save_ = true;
+    return true;
+}
+
+bool Canvas::set_layer_opacity(int index, float opacity) {
+    if (index < 0 || index >= static_cast<int>(layers_.size())) return false;
+    layers_[static_cast<std::size_t>(index)].opacity = std::clamp(opacity, 0.0f, 1.0f);
+    dirty_save_ = true;
+    return true;
+}
+
+bool Canvas::move_layer(int index, int delta) {
+    const int dest = index + delta;
+    if (index < 0 || dest < 0 || index >= static_cast<int>(layers_.size()) ||
+        dest >= static_cast<int>(layers_.size()))
+        return false;
+    std::swap(layers_[static_cast<std::size_t>(index)], layers_[static_cast<std::size_t>(dest)]);
+    if (active_layer_ == index) active_layer_ = dest;
+    else if (active_layer_ == dest) active_layer_ = index;
+    dirty_save_ = true;
+    return true;
+}
+
+bool Canvas::read_layer(int index, LayerPixels& out) {
+    if (index < 0 || index >= static_cast<int>(layers_.size())) return false;
+    out.width = pixel_w_;
+    out.height = pixel_h_;
+    return read_rect(layers_[static_cast<std::size_t>(index)].fbo, 0, 0, pixel_w_, pixel_h_, out.rgba);
+}
+
+bool Canvas::write_layer(int index, const LayerPixels& in) {
+    if (index < 0 || index >= static_cast<int>(layers_.size())) return false;
+    if (in.width != pixel_w_ || in.height != pixel_h_) return false;
+    write_rect(index, 0, 0, pixel_w_, pixel_h_, in.rgba);
+    dirty_save_ = true;
+    return true;
+}
+
+bool Canvas::export_png_rgba(LayerPixels& out) {
+    out.width = pixel_w_;
+    out.height = pixel_h_;
+    out.rgba.assign(static_cast<std::size_t>(pixel_w_ * pixel_h_ * 4), 255);
+    // Composite into a temporary read of the default framebuffer after composite().
+    composite();
+    std::vector<unsigned char> raw(out.rgba.size());
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, pixel_w_, pixel_h_, GL_RGBA, GL_UNSIGNED_BYTE, raw.data());
+    for (int row = 0; row < pixel_h_; ++row) {
+        const int src = (pixel_h_ - 1 - row) * pixel_w_ * 4;
+        std::memcpy(out.rgba.data() + row * pixel_w_ * 4, raw.data() + src,
+                    static_cast<std::size_t>(pixel_w_ * 4));
+    }
+    return true;
+}
+
+bool Canvas::import_image(const unsigned char* rgba, int width, int height) {
+    if (!rgba || width <= 0 || height <= 0) return false;
+    const int index = add_layer();
+    if (index < 0) return false;
+    const float scale = std::min(static_cast<float>(pixel_w_) / static_cast<float>(width),
+                                 static_cast<float>(pixel_h_) / static_cast<float>(height));
+    const int dw = std::max(1, static_cast<int>(width * scale));
+    const int dh = std::max(1, static_cast<int>(height * scale));
+    const int ox = (pixel_w_ - dw) / 2;
+    const int oy = (pixel_h_ - dh) / 2;
+    std::vector<unsigned char> fitted(static_cast<std::size_t>(dw * dh * 4));
+    for (int y = 0; y < dh; ++y) {
+        const int sy = std::min(height - 1, static_cast<int>(y / scale));
+        for (int x = 0; x < dw; ++x) {
+            const int sx = std::min(width - 1, static_cast<int>(x / scale));
+            std::memcpy(fitted.data() + (y * dw + x) * 4, rgba + (sy * width + sx) * 4, 4);
+        }
+    }
+    write_rect(index, ox, oy, dw, dh, fitted);
+    std::snprintf(layers_[static_cast<std::size_t>(index)].name,
+                  sizeof(layers_[static_cast<std::size_t>(index)].name), "Picture");
+    dirty_save_ = true;
+    return true;
 }
