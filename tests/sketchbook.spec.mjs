@@ -47,12 +47,6 @@ async function pixel(page, x, y) {
   return pixelOf(await shot(page), x, y);
 }
 
-async function saveShot(page, path) {
-  const png = await shot(page);
-  const fs = await import('node:fs');
-  fs.writeFileSync(path, PNG.sync.write(png));
-}
-
 function dark(rgb) {
   return rgb[0] < 80 && rgb[1] < 80 && rgb[2] < 80;
 }
@@ -138,7 +132,6 @@ test('pen strokes land where drawn and undo reverts them', async ({page}) => {
   await page.waitForTimeout(150);
   expect(await debug(page)).toMatch(/undo=1/);
   expect(dark(await pixel(page, 300, 240))).toBeTruthy();
-  await saveShot(page, '/opt/cursor/artifacts/undo_after_redo.png');
 });
 
 test('layers panel stays on screen after drag and rotation', async ({page}) => {
