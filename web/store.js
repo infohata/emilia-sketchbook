@@ -31,13 +31,26 @@
   }
 
   async function migrate(db) {
+    const migrated = await new Promise((resolve, reject) => {
+      const tx = db.transaction(metaStore, 'readonly');
+      const req = tx.objectStore(metaStore).get('migrated');
+      req.onsuccess = () => resolve(!!req.result);
+      req.onerror = () => reject(req.error);
+    });
+    if (migrated) return;
     const existing = await new Promise((resolve, reject) => {
       const tx = db.transaction(galleryStore, 'readonly');
       const req = tx.objectStore(galleryStore).getAll();
       req.onsuccess = () => resolve(req.result || []);
       req.onerror = () => reject(req.error);
     });
-    if (existing.length) return;
+    if (existing.length) {
+      const tx = db.transaction([metaStore, legacyStore], 'readwrite');
+      tx.objectStore(metaStore).put(true, 'migrated');
+      if (db.objectStoreNames.contains(legacyStore)) tx.objectStore(legacyStore).delete('drawing');
+      await txDone(tx);
+      return;
+    }
     const legacy = await new Promise((resolve, reject) => {
       if (!db.objectStoreNames.contains(legacyStore)) return resolve(null);
       const tx = db.transaction(legacyStore, 'readonly');
@@ -50,10 +63,13 @@
     drawing.id = id;
     drawing.title = 'My drawing';
     drawing.updated = Date.now();
-    const tx = db.transaction([galleryStore, metaStore], 'readwrite');
+    const tx = db.transaction([galleryStore, metaStore, legacyStore], 'readwrite');
     tx.objectStore(galleryStore).put(drawing);
     tx.objectStore(metaStore).put(id, 'current');
+    tx.objectStore(metaStore).put(true, 'migrated');
+    if (db.objectStoreNames.contains(legacyStore)) tx.objectStore(legacyStore).delete('drawing');
     await txDone(tx);
+    window.sketchCurrentId = id;
   }
 
   async function currentId(db) {
@@ -67,7 +83,7 @@
   }
 
   window.sketchBeginSave = function (active, brush, size, opacity) {
-    window.sketchPendingSave = {layers: [], active, brush, size, opacity};
+    window.sketchPendingSave = {layers: [], active, brush, size, opacity, id: window.sketchCurrentId || null};
   };
   window.sketchPushSaveLayer = function (ptr, nbytes, w, h, visible, opacity) {
     const bytes = HEAPU8.slice(ptr, ptr + nbytes);
@@ -106,7 +122,7 @@
 
   window.sketchStoreSave = async function (payload) {
     const db = await openDb();
-    const id = (await currentId(db)) || newId();
+    const id = payload.id || (await currentId(db)) || newId();
     if (deletedIds.has(id)) {
       db.close();
       return;
@@ -131,12 +147,15 @@
     tx.objectStore(metaStore).put(id, 'current');
     await txDone(tx);
     db.close();
+    window.sketchCurrentId = id;
+    if (window.sketchGalleryRefresh) window.sketchGalleryRefresh();
   };
 
   window.sketchApplyDrawing = function (drawing) {
     if (!Module._sketch_reset_document) return;
     Module._sketch_reset_document();
     if (!drawing || !drawing.layers) return;
+    if (drawing.id) window.sketchCurrentId = drawing.id;
     drawing.layers.forEach((layer, index) => {
       if (index > 0 && Module._sketch_add_layer) Module._sketch_add_layer();
       const bytes = layer.bytes;
@@ -144,7 +163,10 @@
       Module.HEAPU8.set(bytes, ptr);
       Module._sketch_write_layer(index, ptr, layer.w, layer.h);
       Module._free(ptr);
+      if (Module._sketch_set_layer_visible) Module._sketch_set_layer_visible(index, layer.visible === false ? 0 : 1);
+      if (Module._sketch_set_layer_opacity && layer.opacity != null) Module._sketch_set_layer_opacity(index, layer.opacity);
     });
+    if (drawing.active != null && Module._sketch_select_layer) Module._sketch_select_layer(drawing.active);
     if (drawing.brush != null && Module._sketch_set_brush) Module._sketch_set_brush(drawing.brush);
   };
 
@@ -161,8 +183,11 @@
     return value;
   };
 
+  let refreshBusy = false;
   window.sketchGalleryRefresh = function () {
-    window.sketchGalleryList().then((rows) => { window.sketchGalleryCache = rows; }).catch(() => {});
+    if (refreshBusy) return;
+    refreshBusy = true;
+    window.sketchGalleryList().then((rows) => { window.sketchGalleryCache = rows; }).catch(() => {}).finally(() => { refreshBusy = false; });
   };
 
   window.sketchGalleryList = async function () {
@@ -190,6 +215,7 @@
     tx.objectStore(metaStore).put(id, 'current');
     await txDone(tx);
     db.close();
+    window.sketchCurrentId = id;
     return window.sketchStoreLoad();
   };
 
@@ -203,6 +229,7 @@
     tx.objectStore(metaStore).put(id, 'current');
     await txDone(tx);
     db.close();
+    window.sketchCurrentId = id;
     return drawing;
   };
 
@@ -243,7 +270,7 @@
       if (left.length) return window.sketchGalleryOpen(left[0].id);
       return window.sketchGalleryNew();
     }
-    return window.sketchStoreLoad();
+    return null;
   };
 
   window.sketchStoreClear = async function () {
@@ -277,14 +304,19 @@
     return stampName(sharp ? '-sharp' : '');
   };
 
+  let shareFilesOk = null;
   window.sketchCanShareFiles = function () {
+    if (shareFilesOk != null) return shareFilesOk;
     try {
-      if (!navigator.canShare || !navigator.share) return false;
-      const file = new File([new Uint8Array([137, 80, 78, 71])], 'sketch.png', {type: 'image/png'});
-      return navigator.canShare({files: [file]});
+      if (!navigator.canShare || !navigator.share) shareFilesOk = false;
+      else {
+        const file = new File([new Uint8Array([137, 80, 78, 71])], 'sketch.png', {type: 'image/png'});
+        shareFilesOk = navigator.canShare({files: [file]});
+      }
     } catch (e) {
-      return false;
+      shareFilesOk = false;
     }
+    return shareFilesOk;
   };
 
   window.sketchShareBytes = async function (ptr, nbytes, name) {

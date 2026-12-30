@@ -906,6 +906,18 @@ bool App::write_layer_rgba(int index, const unsigned char* rgba, int width, int 
 
 void App::restore_done() { restore_pending_ = false; }
 
+void App::set_layer_visible(int index, bool visible) {
+    if (canvas_) canvas_->set_layer_visible(index, visible);
+}
+
+void App::set_layer_opacity(int index, float opacity) {
+    if (canvas_) canvas_->set_layer_opacity(index, opacity);
+}
+
+void App::select_layer(int index) {
+    if (canvas_) canvas_->select_layer(index);
+}
+
 void App::save_drawing() {
     if (!canvas_ || canvas_->layer_count() <= 0) return;
 #ifdef __EMSCRIPTEN__
@@ -1074,18 +1086,20 @@ void App::pin_favourite(CanvasColor colour) {
     save_favourites();
 }
 
-void App::draw_colour_chip(const char* id, CanvasColor colour, float size) {
+bool App::draw_colour_chip(const char* id, CanvasColor colour, float size) {
     ImGui::PushID(id);
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(std::min(colour.r, 1.0f), std::min(colour.g, 1.0f), std::min(colour.b, 1.0f), 1));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(std::min(colour.r, 1.0f), std::min(colour.g, 1.0f), std::min(colour.b, 1.0f), 1));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(std::min(colour.r, 1.0f), std::min(colour.g, 1.0f), std::min(colour.b, 1.0f), 1));
-    if (ImGui::Button("##chip", ImVec2(size, size))) apply_colour(colour, false);
+    const bool picked = ImGui::Button("##chip", ImVec2(size, size));
+    if (picked) apply_colour(colour, false);
     if (std::max(colour.r, std::max(colour.g, colour.b)) > 1.01f) {
         const ImVec2 a = ImGui::GetItemRectMin();
         ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(a.x + size - 8.0f, a.y + 8.0f), 4.0f, IM_COL32(255, 236, 160, 255));
     }
     ImGui::PopStyleColor(3);
     ImGui::PopID();
+    return picked;
 }
 
 namespace {
@@ -1657,6 +1671,7 @@ void App::handle_draw_event(const PenEvent& e) {
         const float pressure = e.pressure > 0 ? e.pressure : ((e.buttons & 1) ? 0.5f : 0.0f);
         if (e.phase == PenPhase::down) {
             hovering_ = false;
+            finger_hold_ = false;
             canvas_->begin_stroke(e.x, e.y, pressure, e.tilt_x, e.tilt_y, e.buttons);
         } else if (e.phase == PenPhase::move) {
             const bool contact = (e.buttons & 1) != 0 && pressure > 0.0f;
@@ -1686,7 +1701,7 @@ void App::handle_draw_event(const PenEvent& e) {
     for (int i = 0; i < 4; ++i)
         if (touch_ids_[i] == e.pointer_id) slot = i;
     if (e.phase == PenPhase::down) {
-        if (pointer_on_panel(e.x, e.y) || panel_drag_ >= 0) return;
+        if (gallery_open_ || quick_open_ || pointer_on_panel(e.x, e.y) || panel_drag_ >= 0) return;
         if (slot < 0) {
             for (int i = 0; i < 4; ++i) {
                 if (touch_ids_[i] < 0) {
@@ -1715,6 +1730,7 @@ void App::handle_draw_event(const PenEvent& e) {
         for (int i = 0; i < 4; ++i)
             if (touch_ids_[i] >= 0) ++gesture_fingers_;
         gesture_peak_ = std::max(gesture_peak_, gesture_fingers_);
+        if (gesture_fingers_ > 1) finger_hold_ = false;
         finger_id_ = touch_ids_[0];
         finger2_id_ = touch_ids_[1];
         finger_x_ = touch_x_[0];
@@ -1730,7 +1746,8 @@ void App::handle_draw_event(const PenEvent& e) {
         const float ox = touch_x_[0], oy = touch_y_[0], px = touch_x_[1], py = touch_y_[1];
         touch_x_[slot] = e.x;
         touch_y_[slot] = e.y;
-        if (gesture_moved_ && gesture_peak_ >= 2 && touch_ids_[0] >= 0 && touch_ids_[1] >= 0) {
+        const bool tap_still_possible = gesture_travel_ < 32.0f && ImGui::GetTime() - gesture_started_ < 0.80;
+        if (!tap_still_possible && gesture_moved_ && gesture_peak_ >= 2 && touch_ids_[0] >= 0 && touch_ids_[1] >= 0) {
             const float old_d = std::hypot(px - ox, py - oy);
             const float new_d = std::hypot(touch_x_[1] - touch_x_[0], touch_y_[1] - touch_y_[0]);
             const float old_a = std::atan2(py - oy, px - ox);
@@ -1738,7 +1755,7 @@ void App::handle_draw_event(const PenEvent& e) {
             const float cx = (touch_x_[0] + touch_x_[1]) * 0.5f;
             const float cy = (touch_y_[0] + touch_y_[1]) * 0.5f;
             if (old_d > 8.0f) canvas_->zoom_rotate(new_d / old_d, new_a - old_a, cx, cy);
-        } else if (gesture_moved_ && gesture_peak_ == 1 && slot == 0) {
+        } else if (!quick_open_ && gesture_moved_ && gesture_peak_ == 1 && slot == 0) {
             canvas_->pan_by(e.x - ox, e.y - oy);
         }
     } else if ((e.phase == PenPhase::up || e.phase == PenPhase::leave) && slot >= 0) {
@@ -1986,7 +2003,6 @@ void App::draw_canvas_ui() {
         quick_x_ = finger_hold_x_;
         quick_y_ = finger_hold_y_;
         finger_hold_ = false;
-        gesture_moved_ = true;
     }
     if (gallery_open_) draw_gallery();
     if (quick_open_) draw_quick_palette();
@@ -2035,12 +2051,17 @@ void App::draw_gallery() {
     }
     note_layout("newdraw");
     ImGui::SameLine();
-    if (icon_button("closegallery", Icon::close, 44, false, "Back to drawing")) gallery_open_ = false;
+    if (icon_button("closegallery", Icon::close, 44, false, "Back to drawing")) {
+        gallery_open_ = false;
+#ifdef __EMSCRIPTEN__
+        EM_ASM({ window.sketchGalleryPendingDelete = null; });
+#endif
+    }
 #ifdef __EMSCRIPTEN__
     const int count = EM_ASM_INT({
         return window.sketchGalleryCache ? window.sketchGalleryCache.length : 0;
     });
-    for (int i = 0; i < count && i < 12; ++i) {
+    for (int i = 0; i < count; ++i) {
         char id[32] = "";
         char title[48] = "My drawing";
         EM_ASM({
@@ -2070,31 +2091,33 @@ void App::draw_gallery() {
             }, i);
         }
         if (light_button("Delete", 84, 44)) {
-            EM_ASM({ window.sketchGalleryPendingDelete = $0; }, i);
+            EM_ASM({
+                const row = window.sketchGalleryCache && window.sketchGalleryCache[$0];
+                window.sketchGalleryPendingDelete = row ? row.id : null;
+            }, i);
         }
         ImGui::EndChild();
         ImGui::PopID();
         flow_same_line(210.0f);
     }
-    const int pending = EM_ASM_INT({ return window.sketchGalleryPendingDelete == null ? -1 : window.sketchGalleryPendingDelete; });
-    if (pending >= 0) {
+    const int pending = EM_ASM_INT({ return window.sketchGalleryPendingDelete ? 1 : 0; });
+    if (pending) {
         ImGui::TextUnformatted("Send this drawing away?");
         if (dark_button("Yes, delete", 140, 44)) {
             EM_ASM({
-                const row = window.sketchGalleryCache && window.sketchGalleryCache[$0];
+                const id = window.sketchGalleryPendingDelete;
                 window.sketchGalleryPendingDelete = null;
-                if (row && window.sketchGalleryDelete) window.sketchGalleryDelete(row.id).then(function (drawing) {
-                    if (window.sketchApplyDrawing) window.sketchApplyDrawing(drawing);
+                if (id && window.sketchGalleryDelete) window.sketchGalleryDelete(id).then(function (drawing) {
+                    if (drawing && window.sketchApplyDrawing) window.sketchApplyDrawing(drawing);
                     if (window.sketchGalleryRefresh) window.sketchGalleryRefresh();
                 });
-            }, pending);
+            });
         }
         ImGui::SameLine();
         if (light_button("Keep it", 100, 44)) {
             EM_ASM({ window.sketchGalleryPendingDelete = null; });
         }
     }
-    EM_ASM({ if (window.sketchGalleryRefresh) window.sketchGalleryRefresh(); });
 #endif
     ImGui::End();
 }
@@ -2110,16 +2133,14 @@ void App::draw_quick_palette() {
         if (i) ImGui::SameLine();
         char id[16];
         std::snprintf(id, sizeof(id), "qfav%d", i);
-        draw_colour_chip(id, favourites_[i], 44.0f);
-        if (ImGui::IsItemClicked()) quick_open_ = false;
+        if (draw_colour_chip(id, favourites_[i], 44.0f)) quick_open_ = false;
     }
     for (int i = 0; i < recent_count_; ++i) {
         if (i || favourite_count_) ImGui::SameLine();
         char id[16];
         std::snprintf(id, sizeof(id), "qrec%d", i);
-        draw_colour_chip(id, recent_[i], 44.0f);
+        if (draw_colour_chip(id, recent_[i], 44.0f)) quick_open_ = false;
         note_layout(id);
-        if (ImGui::IsItemClicked()) quick_open_ = false;
     }
     note_window("quick");
     const ImVec2 p = ImGui::GetWindowPos();

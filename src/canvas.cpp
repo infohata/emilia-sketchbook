@@ -755,8 +755,32 @@ bool Canvas::read_layer(int index, LayerPixels& out) {
 
 bool Canvas::write_layer(int index, const LayerPixels& in) {
     if (index < 0 || index >= static_cast<int>(layers_.size())) return false;
-    if (in.width != pixel_w_ || in.height != pixel_h_) return false;
-    write_rect(index, 0, 0, pixel_w_, pixel_h_, in.rgba);
+    if (in.width <= 0 || in.height <= 0) return false;
+    if (in.rgba.size() < static_cast<std::size_t>(in.width * in.height * 4)) return false;
+    if (in.width == pixel_w_ && in.height == pixel_h_) {
+        write_rect(index, 0, 0, pixel_w_, pixel_h_, in.rgba);
+        dirty_save_ = true;
+        return true;
+    }
+    // A drawing saved before a rotation has a different pixel size. Scale it
+    // onto the current canvas so opening it does not leave a blank page.
+    LayerPixels scaled;
+    scaled.width = pixel_w_;
+    scaled.height = pixel_h_;
+    scaled.rgba.assign(static_cast<std::size_t>(pixel_w_ * pixel_h_ * 4), 0);
+    for (int y = 0; y < pixel_h_; ++y) {
+        const int sy = std::min(in.height - 1, y * in.height / pixel_h_);
+        for (int x = 0; x < pixel_w_; ++x) {
+            const int sx = std::min(in.width - 1, x * in.width / pixel_w_);
+            const std::size_t src = static_cast<std::size_t>((sy * in.width + sx) * 4);
+            const std::size_t dst = static_cast<std::size_t>((y * pixel_w_ + x) * 4);
+            scaled.rgba[dst] = in.rgba[src];
+            scaled.rgba[dst + 1] = in.rgba[src + 1];
+            scaled.rgba[dst + 2] = in.rgba[src + 2];
+            scaled.rgba[dst + 3] = in.rgba[src + 3];
+        }
+    }
+    write_rect(index, 0, 0, pixel_w_, pixel_h_, scaled.rgba);
     dirty_save_ = true;
     return true;
 }

@@ -26,6 +26,9 @@ public:
     void redo();
     bool import_rgba(const unsigned char* rgba, int width, int height);
     bool write_layer_rgba(int index, const unsigned char* rgba, int width, int height);
+    void set_layer_visible(int index, bool visible);
+    void set_layer_opacity(int index, float opacity);
+    void select_layer(int index);
     void restore_done();
     void save_drawing();
     void download_png();
@@ -168,6 +171,6 @@ private:
     void pin_favourite(CanvasColor colour);
     void draw_gallery();
     void draw_quick_palette();
-    void draw_colour_chip(const char* id, CanvasColor colour, float size);
+    bool draw_colour_chip(const char* id, CanvasColor colour, float size);
     bool same_colour(CanvasColor a, CanvasColor b) const;
 };
