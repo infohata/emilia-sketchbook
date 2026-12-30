@@ -102,9 +102,15 @@
     try { return localStorage.getItem('sketchbook.panels') || ''; } catch (e) { return ''; }
   };
 
+  const deletedIds = new Set();
+
   window.sketchStoreSave = async function (payload) {
     const db = await openDb();
     const id = (await currentId(db)) || newId();
+    if (deletedIds.has(id)) {
+      db.close();
+      return;
+    }
     const previous = await new Promise((resolve, reject) => {
       const tx = db.transaction(galleryStore, 'readonly');
       const req = tx.objectStore(galleryStore).get(id);
@@ -116,6 +122,10 @@
       title: (previous && previous.title) || 'My drawing',
       updated: Date.now(),
     });
+    if (deletedIds.has(id)) {
+      db.close();
+      return;
+    }
     const tx = db.transaction([galleryStore, metaStore], 'readwrite');
     tx.objectStore(galleryStore).put(drawing);
     tx.objectStore(metaStore).put(id, 'current');
@@ -221,6 +231,7 @@
   };
 
   window.sketchGalleryDelete = async function (id) {
+    deletedIds.add(id);
     const db = await openDb();
     const current = await currentId(db);
     const tx = db.transaction(galleryStore, 'readwrite');

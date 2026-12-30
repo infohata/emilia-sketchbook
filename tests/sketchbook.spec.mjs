@@ -194,11 +194,16 @@ test('picker, recent colours, save, gallery, and forget me', async ({page}) => {
   const count = await page.evaluate(() => window.sketchGalleryList().then((rows) => rows.length));
   expect(count).toBeGreaterThanOrEqual(2);
 
-  const afterDelete = await page.evaluate(async (before) => {
+  const deletedId = await page.evaluate(async () => {
     const rows = await window.sketchGalleryList();
     await window.sketchGalleryDelete(rows[0].id);
-    return (await window.sketchGalleryList()).length;
-  }, count);
+    return rows[0].id;
+  });
+  await page.waitForFunction(async (id) => {
+    const rows = await window.sketchGalleryList();
+    return rows.length >= 1 && rows.every((row) => row.id !== id);
+  }, deletedId);
+  const afterDelete = await page.evaluate(() => window.sketchGalleryList().then((rows) => rows.length));
   expect(afterDelete).toBe(count - 1);
 
   await page.evaluate(() => window.sketchForgetMe());
