@@ -325,32 +325,6 @@ void Canvas::clear_layer(int index) {
 
 void Canvas::composite() {
     if (!ok_ || layers_.empty() || !layers_[0].tex) return;
-    // Some headless GL drivers blit a render target correctly but sample it as empty.
-    // At the default view a single layer can be shown with a framebuffer blit.
-#ifdef __EMSCRIPTEN__
-    const bool identity = std::fabs(zoom_ - 1.0f) < 0.001f && std::fabs(rot_) < 0.001f &&
-                          std::fabs(pan_x_) < 0.01f && std::fabs(pan_y_) < 0.01f;
-    int visible = 0;
-    int only = -1;
-    for (int i = 0; i < static_cast<int>(layers_.size()); ++i) {
-        if (layers_[static_cast<std::size_t>(i)].visible) {
-            ++visible;
-            only = i;
-        }
-    }
-    if (identity && visible == 1 && only >= 0 && layers_[static_cast<std::size_t>(only)].opacity > 0.99f) {
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        glViewport(0, 0, pixel_w_, pixel_h_);
-        glDisable(GL_BLEND);
-        glClearColor(0.98f, 0.96f, 0.93f, 1);
-        glClear(GL_COLOR_BUFFER_BIT);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, layers_[static_cast<std::size_t>(only)].fbo);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-        glBlitFramebuffer(0, 0, pixel_w_, pixel_h_, 0, 0, pixel_w_, pixel_h_, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        return;
-    }
-#endif
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, pixel_w_, pixel_h_);
     glDisable(GL_BLEND);
