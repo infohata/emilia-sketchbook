@@ -103,6 +103,20 @@ void sketch_show_picker(int open) {
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
 #endif
+void sketch_show_more(int open) {
+    if (g_app) g_app->show_more(open != 0);
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+const char* sketch_debug_layout() {
+    return g_app ? g_app->debug_layout() : "";
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
 void sketch_set_eyedropper(int on) {
     if (g_app) g_app->set_eyedropper(on != 0);
 }
