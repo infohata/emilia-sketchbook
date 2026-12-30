@@ -46,6 +46,10 @@ public:
     void clear_layer(int index);
     void composite();
     bool export_png_rgba(LayerPixels& out);
+    bool export_flat(LayerPixels& out8, std::vector<std::uint16_t>* out16);
+    void reset_document();
+    int pixel_width() const { return pixel_w_; }
+    int pixel_height() const { return pixel_h_; }
     bool sample_display(int pixel_x, int pixel_y, float* r, float* g, float* b);
     bool read_layer(int index, LayerPixels& out);
     bool write_layer(int index, const LayerPixels& in);

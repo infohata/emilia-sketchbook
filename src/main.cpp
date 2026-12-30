@@ -110,6 +110,27 @@ void sketch_show_more(int open) {
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
 #endif
+void sketch_show_gallery(int open) {
+    if (g_app) g_app->show_gallery(open != 0);
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void sketch_reset_document() {
+    if (g_app) g_app->reset_document();
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+int sketch_add_layer() {
+    return g_app ? g_app->add_layer() : -1;
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
 const char* sketch_debug_layout() {
     return g_app ? g_app->debug_layout() : "";
 }

@@ -29,6 +29,11 @@ public:
     void restore_done();
     void save_drawing();
     void download_png();
+    void download_png_sharp();
+    void share_png();
+    void show_gallery(bool open) { gallery_open_ = open; }
+    void reset_document();
+    int add_layer();
     void show_layers(bool open) { layers_open_ = open; }
     void show_picker(bool open);
     void show_more(bool open) { settings_open_ = open; }
@@ -97,6 +102,7 @@ private:
     int gesture_fingers_ = 0;
     int gesture_peak_ = 0;
     bool gesture_moved_ = false;
+    float gesture_travel_ = 0;
     double gesture_started_ = 0;
     int touch_ids_[4] = {-1, -1, -1, -1};
     float touch_x_[4]{};
@@ -144,4 +150,24 @@ private:
     float panel_drag_dx_ = 0;
     float panel_drag_dy_ = 0;
     bool panels_loaded_ = false;
+    bool gallery_open_ = false;
+    bool share_ok_ = false;
+    bool quick_open_ = false;
+    float quick_x_ = 0;
+    float quick_y_ = 0;
+    bool finger_hold_ = false;
+    double finger_hold_at_ = 0;
+    float finger_hold_x_ = 0;
+    float finger_hold_y_ = 0;
+    CanvasColor favourites_[16]{};
+    int favourite_count_ = 0;
+    int fav_remove_ = -1;
+    bool favourites_loaded_ = false;
+    void load_favourites();
+    void save_favourites();
+    void pin_favourite(CanvasColor colour);
+    void draw_gallery();
+    void draw_quick_palette();
+    void draw_colour_chip(const char* id, CanvasColor colour, float size);
+    bool same_colour(CanvasColor a, CanvasColor b) const;
 };
