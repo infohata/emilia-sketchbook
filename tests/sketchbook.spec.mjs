@@ -239,6 +239,23 @@ test('gallery card gets a thumbnail after autosave', async ({page}) => {
   await page.waitForTimeout(400);
 });
 
+test('second autosave keeps the new strokes after reload', async ({page}) => {
+  await ready(page);
+  await penStroke(page, [[200, 260], [420, 260]]);
+  await page.evaluate(() => Module._sketch_flush_save());
+  await page.waitForTimeout(600);
+  await penStroke(page, [[200, 340], [420, 340]]);
+  await page.evaluate(() => Module._sketch_flush_save());
+  await page.waitForTimeout(600);
+  expect(dark(await pixel(page, 300, 260))).toBeTruthy();
+  expect(dark(await pixel(page, 300, 340))).toBeTruthy();
+  await page.goto('/');
+  await page.waitForFunction(() => window.Module && Module._sketch_debug && /draw=1/.test(Module.UTF8ToString(Module._sketch_debug())));
+  await page.waitForTimeout(800);
+  expect(dark(await pixel(page, 300, 260))).toBeTruthy();
+  expect(dark(await pixel(page, 300, 340))).toBeTruthy();
+});
+
 async function freshDraw(page, extra) {
   await page.goto('/');
   await page.waitForFunction(() => window.Module && Module._sketch_debug && document.getElementById('splash')?.style.display === 'none');

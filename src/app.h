@@ -168,7 +168,7 @@ private:
     bool favourites_loaded_ = false;
     bool tour_active_ = false;
     int tour_step_ = 0;
-    int tour_undo_at_ = 0;
+    bool tour_did_undo_ = false;
     int tour_strokes_at_ = 0;
     float tour_zoom_at_ = 1;
     bool whats_open_ = false;
@@ -189,9 +189,11 @@ private:
         int w = 0;
         int h = 0;
         double updated = 0;
+        int used = 0;
     };
     ThumbTex thumbs_[64]{};
     int thumb_count_ = 0;
+    int thumb_frame_ = 0;
     void load_favourites();
     void save_favourites();
     void pin_favourite(CanvasColor colour);
@@ -202,7 +204,7 @@ private:
     void maybe_start_tour();
     void finish_tour();
     void set_tour_step(int step);
-    void save_thumbnail();
+    void save_thumbnail(const std::vector<LayerPixels>& layers, const std::vector<CanvasLayer>& info);
     unsigned thumb_texture(int index);
     bool layout_rect(const char* name, float* x, float* y, float* w, float* h) const;
     bool draw_colour_chip(const char* id, CanvasColor colour, float size);

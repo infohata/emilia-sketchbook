@@ -90,28 +90,8 @@
     window.sketchPendingSave.layers.push({w, h, visible, opacity, bytes});
   };
   window.sketchSetThumb = function (ptr, nbytes, w, h) {
-    const thumb = {w, h, bytes: HEAPU8.slice(ptr, ptr + nbytes)};
-    if (window.sketchPendingSave) window.sketchPendingSave.thumb = thumb;
-    const id = window.sketchCurrentId;
-    if (!id) return;
-    openDb().then(async (db) => {
-      const row = await new Promise((resolve, reject) => {
-        const tx = db.transaction(galleryStore, 'readonly');
-        const req = tx.objectStore(galleryStore).get(id);
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => reject(req.error);
-      });
-      if (!row || deletedIds.has(id)) {
-        db.close();
-        return;
-      }
-      row.thumb = thumb;
-      const tx = db.transaction(galleryStore, 'readwrite');
-      tx.objectStore(galleryStore).put(row);
-      await txDone(tx);
-      db.close();
-      if (window.sketchGalleryRefresh) window.sketchGalleryRefresh();
-    }).catch(() => {});
+    if (!window.sketchPendingSave) return;
+    window.sketchPendingSave.thumb = {w, h, bytes: HEAPU8.slice(ptr, ptr + nbytes)};
   };
   window.sketchFinishSave = function () {
     if (window.sketchPendingSave) {

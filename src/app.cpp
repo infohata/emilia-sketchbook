@@ -881,11 +881,11 @@ void App::clear_canvas() {
 }
 
 void App::undo() {
-    if (canvas_) canvas_->undo();
+    if (canvas_ && canvas_->undo()) tour_did_undo_ = true;
 }
 
 void App::redo() {
-    if (canvas_) canvas_->redo();
+    if (canvas_ && canvas_->redo()) tour_did_undo_ = true;
 }
 
 bool App::import_rgba(const unsigned char* rgba, int width, int height) {
@@ -926,6 +926,8 @@ void App::save_drawing() {
         if (window.sketchBeginSave) window.sketchBeginSave($0, $1, $2, $3);
     }, canvas_->active_layer(), static_cast<int>(canvas_->brush()), static_cast<double>(canvas_->size()),
        static_cast<double>(canvas_->opacity()));
+    std::vector<LayerPixels> saved;
+    std::vector<CanvasLayer> saved_layers;
     for (int i = 0; i < canvas_->layer_count(); ++i) {
         LayerPixels pixels;
         if (!canvas_->read_layer(i, pixels)) continue;
@@ -935,11 +937,13 @@ void App::save_drawing() {
                 window.sketchPushSaveLayer($0, $1, $2, $3, $4, $5);
         }, pixels.rgba.data(), static_cast<int>(pixels.rgba.size()), pixels.width, pixels.height,
            layer.visible ? 1 : 0, static_cast<double>(layer.opacity));
+        saved.push_back(std::move(pixels));
+        saved_layers.push_back(layer);
     }
+    save_thumbnail(saved, saved_layers);
     EM_ASM({
         if (window.sketchFinishSave) window.sketchFinishSave();
     });
-    save_thumbnail();
 #endif
     save_soon_ = false;
 }
@@ -2050,6 +2054,7 @@ void App::draw_canvas_ui() {
 }
 
 void App::draw_gallery() {
+    ++thumb_frame_;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->WorkPos);
     ImGui::SetNextWindowSize(vp->WorkSize);
@@ -2089,7 +2094,8 @@ void App::draw_gallery() {
         }, i, id, title);
         ImGui::PushID(i);
         ImGui::BeginChild(id, ImVec2(200, 320), true);
-        const unsigned tex = thumb_texture(i);
+        const bool shown = ImGui::IsRectVisible(ImVec2(168.0f, 88.0f));
+        const unsigned tex = shown ? thumb_texture(i) : 0;
         if (tex) {
             float iw = 168.0f, ih = 88.0f;
             for (int t = 0; t < thumb_count_; ++t) {
@@ -2309,13 +2315,13 @@ void App::finish_tour() {
 
 void App::set_tour_step(int step) {
     tour_step_ = step;
-    tour_undo_at_ = canvas_ ? canvas_->undo_count() : 0;
+    tour_did_undo_ = false;
     tour_strokes_at_ = canvas_ ? canvas_->stroke_count() : 0;
     tour_zoom_at_ = canvas_ ? canvas_->zoom() : 1.0f;
 }
 
-void App::save_thumbnail() {
-    if (!canvas_ || canvas_->pixel_width() <= 0 || canvas_->pixel_height() <= 0) return;
+void App::save_thumbnail(const std::vector<LayerPixels>& layers, const std::vector<CanvasLayer>& info) {
+    if (!canvas_ || canvas_->pixel_width() <= 0 || canvas_->pixel_height() <= 0 || layers.empty()) return;
     const int src_w = canvas_->pixel_width();
     const int src_h = canvas_->pixel_height();
     const int long_side = std::max(src_w, src_h);
@@ -2329,11 +2335,10 @@ void App::save_thumbnail() {
         small[static_cast<std::size_t>(i * 4 + 2)] = 237;
         small[static_cast<std::size_t>(i * 4 + 3)] = 255;
     }
-    for (int li = 0; li < canvas_->layer_count(); ++li) {
-        const CanvasLayer& layer = canvas_->layer(li);
+    for (std::size_t li = 0; li < layers.size() && li < info.size(); ++li) {
+        const CanvasLayer& layer = info[li];
         if (!layer.visible) continue;
-        LayerPixels pixels;
-        if (!canvas_->read_layer(li, pixels)) continue;
+        const LayerPixels& pixels = layers[li];
         for (int y = 0; y < th; ++y) {
             const int sy = std::min(pixels.height - 1, y * pixels.height / th);
             for (int x = 0; x < tw; ++x) {
@@ -2375,14 +2380,25 @@ unsigned App::thumb_texture(int index) {
     if (nbytes <= 0 || id[0] == 0) return 0;
     for (int i = 0; i < thumb_count_; ++i) {
         if (std::strcmp(thumbs_[i].id, id) != 0) continue;
-        if (thumbs_[i].updated == updated) return thumbs_[i].tex;
+        if (thumbs_[i].updated == updated) {
+            thumbs_[i].used = thumb_frame_;
+            return thumbs_[i].tex;
+        }
         if (thumbs_[i].tex) glDeleteTextures(1, &thumbs_[i].tex);
         thumbs_[i] = thumbs_[--thumb_count_];
         break;
     }
     if (thumb_count_ >= 64) {
-        if (thumbs_[0].tex) glDeleteTextures(1, &thumbs_[0].tex);
-        thumbs_[0] = thumbs_[--thumb_count_];
+        int evict = -1;
+        for (int i = 0; i < thumb_count_; ++i) {
+            if (thumbs_[i].used != thumb_frame_) {
+                evict = i;
+                break;
+            }
+        }
+        if (evict < 0) return 0;
+        if (thumbs_[evict].tex) glDeleteTextures(1, &thumbs_[evict].tex);
+        thumbs_[evict] = thumbs_[--thumb_count_];
     }
     std::vector<unsigned char> png(static_cast<std::size_t>(nbytes));
     EM_ASM({
@@ -2406,6 +2422,7 @@ unsigned App::thumb_texture(int index) {
     slot.w = w;
     slot.h = h;
     slot.updated = updated;
+    slot.used = thumb_frame_;
     return tex;
 #else
     (void)index;
@@ -2418,7 +2435,7 @@ void App::draw_tour() {
     static const char* lines[] = {
         "Pen draws. Fingers move the page. Your turn: draw a little line, or tap Next.",
         "Pinch to zoom, and twist to turn the page. Try it, or tap Next.",
-        "Your turn! Tap with two fingers to undo. Three fingers redo. Or tap Skip.",
+        "Your turn! Tap with two fingers to undo. Three fingers redo. Or tap Next.",
         "Hold the side button to erase. Try it, or tap Next.",
         "Tap a colour on the dock. Long-press the page for more colours, and pin a favourite.",
         "Open Layers, then drag the panel by its title.",
@@ -2432,7 +2449,7 @@ void App::draw_tour() {
     }
     if (tour_step_ == 0 && canvas_ && canvas_->stroke_count() > tour_strokes_at_) set_tour_step(1);
     else if (tour_step_ == 1 && canvas_ && std::fabs(canvas_->zoom() - tour_zoom_at_) > 0.05f) set_tour_step(2);
-    else if (tour_step_ == 2 && canvas_ && canvas_->undo_count() < tour_undo_at_) set_tour_step(3);
+    else if (tour_step_ == 2 && tour_did_undo_) set_tour_step(3);
     else if (tour_step_ == 3 && canvas_ && canvas_->brush() == BrushKind::eraser) set_tour_step(4);
 
     float sx = vp->WorkPos.x + vp->WorkSize.x * 0.5f - 70.0f;
@@ -2443,7 +2460,14 @@ void App::draw_tour() {
         layout_rect(spot, &sx, &sy, &sw, &sh);
     }
 
-    ImDrawList* draw = ImGui::GetBackgroundDrawList();
+    ImGui::SetNextWindowPos(vp->WorkPos);
+    ImGui::SetNextWindowSize(vp->WorkSize);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::Begin("tour-dim", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs |
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus |
+                     ImGuiWindowFlags_NoBackground);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
     const ImU32 dim = IM_COL32(30, 24, 28, 150);
     const float x0 = vp->WorkPos.x, y0 = vp->WorkPos.y;
     const float x1 = x0 + vp->WorkSize.x, y1 = y0 + vp->WorkSize.y;
@@ -2452,6 +2476,8 @@ void App::draw_tour() {
     draw->AddRectFilled(ImVec2(x0, sy), ImVec2(sx, sy + sh), dim);
     draw->AddRectFilled(ImVec2(sx + sw, sy), ImVec2(x1, sy + sh), dim);
     draw->AddRect(ImVec2(sx - 4, sy - 4), ImVec2(sx + sw + 4, sy + sh + 4), IM_COL32(255, 214, 120, 255), 12.0f, 0, 3.0f);
+    ImGui::End();
+    ImGui::PopStyleVar();
 
     const float bubble_w = std::min(420.0f, vp->WorkSize.x - 24.0f);
     float bx = std::clamp(sx, vp->WorkPos.x + 12.0f, vp->WorkPos.x + vp->WorkSize.x - bubble_w - 12.0f);
