@@ -1,0 +1,61 @@
+{
+  "version": "2026.12.31",
+  "entries": [
+    {
+      "version": "2026.12.16",
+      "date": "2026-12-16",
+      "title": "A colour picker with glow",
+      "text": "Mix any colour, then turn Glow up to make it shine.",
+      "tourStep": 4
+    },
+    {
+      "version": "2026.12.18",
+      "date": "2026-12-18",
+      "title": "Picture buttons",
+      "text": "The toolbar buttons are pictures now, so they are easier to spot.",
+      "tourStep": 6
+    },
+    {
+      "version": "2026.12.20",
+      "date": "2026-12-20",
+      "title": "Panels you can move",
+      "text": "Drag Layers, More, and the colour picker by the title strip.",
+      "tourStep": 5
+    },
+    {
+      "version": "2026.12.22",
+      "date": "2026-12-22",
+      "title": "Save, share, and a gallery",
+      "text": "Save a picture, share it when your tablet can, and keep more than one drawing.",
+      "tourStep": 6
+    },
+    {
+      "version": "2026.12.24",
+      "date": "2026-12-24",
+      "title": "Colours close by",
+      "text": "Your last colours sit on the toolbar. Long-press the page for a quick palette, and pin favourites.",
+      "tourStep": 4
+    },
+    {
+      "version": "2026.12.26",
+      "date": "2026-12-26",
+      "title": "Undo that listens",
+      "text": "A two-finger tap undoes, even if your fingers wobble a little. Three fingers redo.",
+      "tourStep": 2
+    },
+    {
+      "version": "2026.12.31",
+      "date": "2026-12-31",
+      "title": "Pictures in the gallery",
+      "text": "Each drawing gets a little picture, so you can find it again.",
+      "tourStep": 6
+    },
+    {
+      "version": "2026.12.31",
+      "date": "2026-12-31",
+      "title": "A tour of the sketchbook",
+      "text": "New here? The tour shows the pen, fingers, colours, and saving. Replay it from More.",
+      "tourStep": 0
+    }
+  ]
+}

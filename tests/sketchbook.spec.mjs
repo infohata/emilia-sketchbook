@@ -3,9 +3,16 @@ import {PNG} from 'pngjs';
 
 async function ready(page) {
   await page.goto('/');
+  await page.evaluate(async () => {
+    if (!navigator.serviceWorker) return;
+    const regs = await navigator.serviceWorker.getRegistrations();
+    await Promise.all(regs.map((reg) => reg.unregister()));
+  });
   await page.waitForFunction(() => window.Module && Module._sketch_debug && document.getElementById('splash')?.style.display === 'none');
   await page.evaluate(() => {
     localStorage.setItem('sketchbook.penProfile', JSON.stringify({v:1, pressureMin:0.1, pressureMax:1, penSeen:true, sideButton:true}));
+    localStorage.setItem('sketchbook.tourSeen', '1');
+    localStorage.setItem('sketchbook.whatsNewSeen', '2026.12.31');
   });
   await page.goto('/');
   await page.waitForFunction(() => window.Module && Module._sketch_debug && /draw=1/.test(Module.UTF8ToString(Module._sketch_debug())));
@@ -213,4 +220,95 @@ test('picker, recent colours, save, gallery, and forget me', async ({page}) => {
   expect(storage.localStorage).toBe(0);
   expect(storage.indexedDB).toBeLessThanOrEqual(1);
   expect(await debug(page)).toMatch(/strokes=0/);
+});
+
+test('gallery card gets a thumbnail after autosave', async ({page}) => {
+  await ready(page);
+  await penStroke(page, [[200, 260], [420, 260]]);
+  await page.evaluate(() => Module._sketch_flush_save());
+  await page.waitForTimeout(500);
+  const thumb = await page.evaluate(async () => {
+    const rows = await window.sketchGalleryList();
+    const row = rows.find((item) => item.thumb && item.thumb.bytes && item.thumb.bytes.length > 8);
+    return row ? row.thumb.bytes.length : 0;
+  });
+  expect(thumb).toBeGreaterThan(8);
+  const lay = await layout(page);
+  await page.mouse.click(lay.gallery.x + 22, lay.gallery.y + 22);
+  await page.waitForFunction(() => Module.UTF8ToString(Module._sketch_debug_layout()).includes('newdraw='));
+  await page.waitForTimeout(400);
+});
+
+async function freshDraw(page, extra) {
+  await page.goto('/');
+  await page.waitForFunction(() => window.Module && Module._sketch_debug && document.getElementById('splash')?.style.display === 'none');
+  await page.evaluate((extra) => {
+    localStorage.setItem('sketchbook.penProfile', JSON.stringify({v:1, pressureMin:0.1, pressureMax:1, penSeen:true, sideButton:true}));
+    localStorage.setItem('sketchbook.tourSeen', '1');
+    localStorage.setItem('sketchbook.whatsNewSeen', '2026.12.31');
+    if (extra) extra();
+  }, extra);
+  await page.goto('/');
+  await page.waitForFunction(() => window.Module && Module._sketch_debug && /draw=1/.test(Module.UTF8ToString(Module._sketch_debug())));
+  await page.waitForTimeout(400);
+}
+
+test('tour skips, completes a step, and replays from More', async ({page}) => {
+  await page.goto('/');
+  await page.waitForFunction(() => window.Module && Module._sketch_debug && document.getElementById('splash')?.style.display === 'none');
+  await page.evaluate(() => {
+    localStorage.clear();
+    localStorage.setItem('sketchbook.penProfile', JSON.stringify({v:1, pressureMin:0.1, pressureMax:1, penSeen:true, sideButton:true}));
+    localStorage.setItem('sketchbook.whatsNewSeen', '2026.12.31');
+  });
+  await page.goto('/');
+  await page.waitForFunction(() => window.Module && Module._sketch_debug && /tour=1/.test(Module.UTF8ToString(Module._sketch_debug())));
+  let lay = await layout(page);
+  await page.mouse.click(lay.tourskip.x + 20, lay.tourskip.y + 22);
+  await page.waitForFunction(() => /tour=0/.test(Module.UTF8ToString(Module._sketch_debug())));
+
+  await page.evaluate(() => {
+    localStorage.removeItem('sketchbook.tourSeen');
+  });
+  await page.goto('/');
+  await page.waitForFunction(() => window.Module && Module._sketch_debug && /tour=1 step=0/.test(Module.UTF8ToString(Module._sketch_debug())));
+  await page.waitForTimeout(800);
+  await page.mouse.move(300, 240);
+  await penStroke(page, [[180, 240], [360, 240]]);
+  await page.waitForFunction(() => /strokes=1/.test(Module.UTF8ToString(Module._sketch_debug())));
+  await page.waitForFunction(() => /step=1/.test(Module.UTF8ToString(Module._sketch_debug())));
+  lay = await layout(page);
+  await page.mouse.click(lay.tourskip.x + 20, lay.tourskip.y + 22);
+  await page.waitForFunction(() => /tour=0/.test(Module.UTF8ToString(Module._sketch_debug())));
+
+  lay = await layout(page);
+  await page.mouse.click(lay.more.x + 22, lay.more.y + 22);
+  await page.waitForFunction(() => Module.UTF8ToString(Module._sketch_debug_layout()).includes('showtour='));
+  lay = await layout(page);
+  await page.mouse.click(lay.showtour.x + 40, lay.showtour.y + 22);
+  await page.waitForFunction(() => /tour=1/.test(Module.UTF8ToString(Module._sketch_debug())));
+});
+
+test('what is new shows once, then again after an older seen version', async ({page}) => {
+  await page.goto('/');
+  await page.waitForFunction(() => window.Module && Module._sketch_debug && document.getElementById('splash')?.style.display === 'none');
+  await page.evaluate(() => {
+    localStorage.clear();
+    localStorage.setItem('sketchbook.penProfile', JSON.stringify({v:1, pressureMin:0.1, pressureMax:1, penSeen:true}));
+    localStorage.setItem('sketchbook.tourSeen', '1');
+  });
+  await page.goto('/');
+  await page.waitForFunction(() => window.Module && Module._sketch_debug && /whats=1/.test(Module.UTF8ToString(Module._sketch_debug())));
+  await page.waitForTimeout(300);
+  let lay = await layout(page);
+  await page.mouse.click(lay.whatsgot.x + 60, lay.whatsgot.y + 22);
+  await page.waitForFunction(() => window.Module && Module._sketch_debug && /whats=0/.test(Module.UTF8ToString(Module._sketch_debug())));
+  await page.goto('/');
+  await page.waitForFunction(() => window.Module && Module._sketch_debug && /draw=1/.test(Module.UTF8ToString(Module._sketch_debug())));
+  await page.waitForTimeout(400);
+  expect(await debug(page)).toMatch(/whats=0/);
+
+  await page.evaluate(() => localStorage.setItem('sketchbook.whatsNewSeen', '2026.12.10'));
+  await page.goto('/');
+  await page.waitForFunction(() => window.Module && Module._sketch_debug && /whats=1/.test(Module.UTF8ToString(Module._sketch_debug())));
 });
