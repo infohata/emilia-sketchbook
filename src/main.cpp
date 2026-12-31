@@ -75,6 +75,27 @@ void sketch_write_layer(int index, const unsigned char* rgba, int width, int hei
 #ifdef __EMSCRIPTEN__
 EMSCRIPTEN_KEEPALIVE
 #endif
+void sketch_set_layer_visible(int index, int visible) {
+    if (g_app) g_app->set_layer_visible(index, visible != 0);
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void sketch_set_layer_opacity(int index, float opacity) {
+    if (g_app) g_app->set_layer_opacity(index, opacity);
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void sketch_select_layer(int index) {
+    if (g_app) g_app->select_layer(index);
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
 void sketch_restore_done() {
     if (g_app) g_app->restore_done();
 }
@@ -105,6 +126,27 @@ EMSCRIPTEN_KEEPALIVE
 #endif
 void sketch_show_more(int open) {
     if (g_app) g_app->show_more(open != 0);
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void sketch_show_gallery(int open) {
+    if (g_app) g_app->show_gallery(open != 0);
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+void sketch_reset_document() {
+    if (g_app) g_app->reset_document();
+}
+
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+int sketch_add_layer() {
+    return g_app ? g_app->add_layer() : -1;
 }
 
 #ifdef __EMSCRIPTEN__

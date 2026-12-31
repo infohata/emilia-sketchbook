@@ -22,3 +22,7 @@ in the web build.
 
 The colour-picker and toolbar icons are original drawings made for this app
 with Dear ImGui draw lists. They are covered by the program licence, MPL-2.0.
+
+The PNG writer in src/png_write.cpp is original code for this app and is
+covered by the program licence, MPL-2.0. It writes stored deflate blocks and
+does not use a third-party compressor.

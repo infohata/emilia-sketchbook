@@ -755,28 +755,116 @@ bool Canvas::read_layer(int index, LayerPixels& out) {
 
 bool Canvas::write_layer(int index, const LayerPixels& in) {
     if (index < 0 || index >= static_cast<int>(layers_.size())) return false;
-    if (in.width != pixel_w_ || in.height != pixel_h_) return false;
-    write_rect(index, 0, 0, pixel_w_, pixel_h_, in.rgba);
+    if (in.width <= 0 || in.height <= 0) return false;
+    if (in.rgba.size() < static_cast<std::size_t>(in.width * in.height * 4)) return false;
+    if (in.width == pixel_w_ && in.height == pixel_h_) {
+        write_rect(index, 0, 0, pixel_w_, pixel_h_, in.rgba);
+        dirty_save_ = true;
+        return true;
+    }
+    // A drawing saved before a rotation has a different pixel size. Scale it
+    // onto the current canvas so opening it does not leave a blank page.
+    LayerPixels scaled;
+    scaled.width = pixel_w_;
+    scaled.height = pixel_h_;
+    scaled.rgba.assign(static_cast<std::size_t>(pixel_w_ * pixel_h_ * 4), 0);
+    for (int y = 0; y < pixel_h_; ++y) {
+        const int sy = std::min(in.height - 1, y * in.height / pixel_h_);
+        for (int x = 0; x < pixel_w_; ++x) {
+            const int sx = std::min(in.width - 1, x * in.width / pixel_w_);
+            const std::size_t src = static_cast<std::size_t>((sy * in.width + sx) * 4);
+            const std::size_t dst = static_cast<std::size_t>((y * pixel_w_ + x) * 4);
+            scaled.rgba[dst] = in.rgba[src];
+            scaled.rgba[dst + 1] = in.rgba[src + 1];
+            scaled.rgba[dst + 2] = in.rgba[src + 2];
+            scaled.rgba[dst + 3] = in.rgba[src + 3];
+        }
+    }
+    write_rect(index, 0, 0, pixel_w_, pixel_h_, scaled.rgba);
     dirty_save_ = true;
     return true;
 }
 
-bool Canvas::export_png_rgba(LayerPixels& out) {
-    out.width = pixel_w_;
-    out.height = pixel_h_;
-    out.rgba.assign(static_cast<std::size_t>(pixel_w_ * pixel_h_ * 4), 255);
-    // Composite into a temporary read of the default framebuffer after composite().
-    composite();
-    std::vector<unsigned char> raw(out.rgba.size());
+void Canvas::reset_document() {
+    if (!ok_ || pixel_w_ <= 0 || pixel_h_ <= 0) return;
+    for (CanvasLayer& layer : layers_) destroy_target(layer);
+    layers_.assign(1, CanvasLayer{});
+    make_target(layers_[0], pixel_w_, pixel_h_);
+    active_layer_ = 0;
+    undo_.clear();
+    redo_.clear();
+    history_bytes_ = 0;
+    stroke_count_ = 0;
+    stamp_count_ = 0;
+    reset_view();
+    dirty_save_ = true;
+}
+
+bool Canvas::export_flat(LayerPixels& out8, std::vector<std::uint16_t>* out16) {
+    if (!ok_ || pixel_w_ <= 0 || pixel_h_ <= 0 || layers_.empty()) return false;
+    const int w = pixel_w_;
+    const int h = pixel_h_;
+    std::vector<float> acc(static_cast<std::size_t>(w * h * 4), 0.0f);
+    for (int i = 0; i < w * h; ++i) {
+        acc[static_cast<std::size_t>(i * 4 + 0)] = 0.98f;
+        acc[static_cast<std::size_t>(i * 4 + 1)] = 0.96f;
+        acc[static_cast<std::size_t>(i * 4 + 2)] = 0.93f;
+        acc[static_cast<std::size_t>(i * 4 + 3)] = 1.0f;
+    }
+    for (int li = 0; li < static_cast<int>(layers_.size()); ++li) {
+        const CanvasLayer& layer = layers_[static_cast<std::size_t>(li)];
+        if (!layer.visible || !layer.fbo) continue;
+        std::vector<float> src(static_cast<std::size_t>(w * h * 4), 0.0f);
+        glBindFramebuffer(GL_FRAMEBUFFER, layer.fbo);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        std::vector<float> raw(src.size());
+        while (glGetError() != GL_NO_ERROR) {
+        }
+        glReadPixels(0, 0, w, h, GL_RGBA, GL_FLOAT, raw.data());
+        const bool float_ok = glGetError() == GL_NO_ERROR;
+        if (float_ok) {
+            for (int row = 0; row < h; ++row) {
+                const int src_row = h - 1 - row;
+                std::memcpy(src.data() + static_cast<std::size_t>(row * w * 4),
+                            raw.data() + static_cast<std::size_t>(src_row * w * 4),
+                            static_cast<std::size_t>(w * 4) * sizeof(float));
+            }
+        } else {
+            LayerPixels bytes;
+            if (!read_layer(li, bytes)) continue;
+            for (std::size_t i = 0; i < src.size(); ++i) src[i] = bytes.rgba[i] / 255.0f;
+        }
+        const float opacity = layer.opacity;
+        for (int i = 0; i < w * h; ++i) {
+            const std::size_t o = static_cast<std::size_t>(i * 4);
+            const float sa = std::clamp(src[o + 3] * opacity, 0.0f, 1.0f);
+            for (int c = 0; c < 3; ++c) {
+                const float sc = src[o + static_cast<std::size_t>(c)] * opacity;
+                acc[o + static_cast<std::size_t>(c)] = sc + acc[o + static_cast<std::size_t>(c)] * (1.0f - sa);
+            }
+        }
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, 0, pixel_w_, pixel_h_, GL_RGBA, GL_UNSIGNED_BYTE, raw.data());
-    for (int row = 0; row < pixel_h_; ++row) {
-        const int src = (pixel_h_ - 1 - row) * pixel_w_ * 4;
-        std::memcpy(out.rgba.data() + row * pixel_w_ * 4, raw.data() + src,
-                    static_cast<std::size_t>(pixel_w_ * 4));
+    out8.width = w;
+    out8.height = h;
+    out8.rgba.assign(static_cast<std::size_t>(w * h * 4), 255);
+    if (out16) out16->assign(static_cast<std::size_t>(w * h * 4), 65535);
+    for (int i = 0; i < w * h * 4; ++i) {
+        float v = acc[static_cast<std::size_t>(i)];
+        if ((i & 3) != 3) {
+            if (v < 0.0f) v = 0.0f;
+            if (v > 1.0f) v = 1.0f;  // same clamp as the screen tone() function
+        } else {
+            v = 1.0f;
+        }
+        out8.rgba[static_cast<std::size_t>(i)] = static_cast<unsigned char>(v * 255.0f + 0.5f);
+        if (out16) (*out16)[static_cast<std::size_t>(i)] = static_cast<std::uint16_t>(v * 65535.0f + 0.5f);
     }
     return true;
+}
+
+bool Canvas::export_png_rgba(LayerPixels& out) {
+    return export_flat(out, nullptr);
 }
 
 bool Canvas::import_image(const unsigned char* rgba, int width, int height) {

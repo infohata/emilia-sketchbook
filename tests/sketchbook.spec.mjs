@@ -1,0 +1,216 @@
+import {test, expect} from '@playwright/test';
+import {PNG} from 'pngjs';
+
+async function ready(page) {
+  await page.goto('/');
+  await page.waitForFunction(() => window.Module && Module._sketch_debug && document.getElementById('splash')?.style.display === 'none');
+  await page.evaluate(() => {
+    localStorage.setItem('sketchbook.penProfile', JSON.stringify({v:1, pressureMin:0.1, pressureMax:1, penSeen:true, sideButton:true}));
+  });
+  await page.goto('/');
+  await page.waitForFunction(() => window.Module && Module._sketch_debug && /draw=1/.test(Module.UTF8ToString(Module._sketch_debug())));
+  await page.waitForTimeout(300);
+}
+
+function debug(page) {
+  return page.evaluate(() => Module.UTF8ToString(Module._sketch_debug()));
+}
+
+function layout(page) {
+  return page.evaluate(() => {
+    const text = Module.UTF8ToString(Module._sketch_debug_layout());
+    const out = {};
+    for (const line of text.split('\n')) {
+      const m = line.match(/^([a-z0-9]+)=([0-9.]+),([0-9.]+)(?:,([0-9.]+),([0-9.]+))?$/);
+      if (!m) continue;
+      out[m[1]] = m[4] ? {x:+m[2], y:+m[3], w:+m[4], h:+m[5]} : {w:+m[2], h:+m[3]};
+    }
+    return out;
+  });
+}
+
+async function shot(page) {
+  const cdp = await page.context().newCDPSession(page);
+  const {data} = await cdp.send('Page.captureScreenshot', {format: 'png'});
+  await cdp.detach();
+  return PNG.sync.read(Buffer.from(data, 'base64'));
+}
+
+function pixelOf(png, x, y) {
+  const px = Math.min(png.width - 1, Math.round(x));
+  const py = Math.min(png.height - 1, Math.round(y));
+  const i = (png.width * py + px) * 4;
+  return [png.data[i], png.data[i + 1], png.data[i + 2]];
+}
+
+async function pixel(page, x, y) {
+  return pixelOf(await shot(page), x, y);
+}
+
+function dark(rgb) {
+  return rgb[0] < 80 && rgb[1] < 80 && rgb[2] < 80;
+}
+
+async function penStroke(page, points) {
+  await page.evaluate((points) => {
+    const c = document.getElementById('canvas');
+    const fire = (type, x, y, buttons) => c.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 7,
+      clientX: x, clientY: y, buttons, pressure: buttons ? 0.7 : 0, tiltX: 4, tiltY: -2,
+    }));
+    fire('pointerdown', points[0][0], points[0][1], 1);
+    for (const [x, y] of points.slice(1)) fire('pointermove', x, y, 1);
+    const last = points[points.length - 1];
+    fire('pointerup', last[0], last[1], 0);
+  }, points);
+  await page.waitForTimeout(80);
+}
+
+async function penTap(page, x, y) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y, pointerType: 'pen'});
+  await page.waitForTimeout(40);
+  await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1, pointerType: 'pen', force: 0.6});
+  await page.waitForTimeout(40);
+  await cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1, pointerType: 'pen'});
+  await cdp.detach();
+  await page.waitForTimeout(120);
+}
+
+async function drawThree(page) {
+  for (const y of [240, 300, 360]) await penStroke(page, [[180, y], [420, y]]);
+  await page.waitForTimeout(100);
+}
+
+test('pen strokes land where drawn and undo reverts them', async ({page}) => {
+  await ready(page);
+  await drawThree(page);
+  expect(await debug(page)).toMatch(/strokes=3/);
+
+  const lay = await layout(page);
+  expect(lay.undo.w).toBeGreaterThanOrEqual(43);
+  await page.touchscreen.tap(lay.undo.x + 22, lay.undo.y + 22);
+  await page.waitForTimeout(150);
+  expect(await debug(page)).toMatch(/undo=2/);
+  expect(dark(await pixel(page, 300, 240))).toBeTruthy();
+  expect(dark(await pixel(page, 300, 360))).toBeFalsy();
+
+  await penTap(page, lay.undo.x + 22, lay.undo.y + 22);
+  expect(await debug(page)).toMatch(/undo=1/);
+  expect(dark(await pixel(page, 300, 300))).toBeFalsy();
+
+  await page.evaluate(() => {
+    const c = document.getElementById('canvas');
+    const fire = (type, id, x, y) => c.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerType: 'touch', pointerId: id,
+      clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1, pressure: type === 'pointerup' ? 0 : 0.4,
+    }));
+    fire('pointerdown', 81, 500, 420);
+    fire('pointerdown', 82, 560, 420);
+    fire('pointermove', 81, 514, 430);
+    fire('pointermove', 82, 574, 432);
+    fire('pointerup', 81, 514, 430);
+    fire('pointerup', 82, 574, 432);
+  });
+  await page.waitForTimeout(150);
+  expect(await debug(page)).toMatch(/undo=0/);
+  expect(dark(await pixel(page, 300, 240))).toBeFalsy();
+
+  await page.evaluate(() => {
+    const c = document.getElementById('canvas');
+    const fire = (type, id, x, y) => c.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerType: 'touch', pointerId: id,
+      clientX: x, clientY: y, buttons: type === 'pointerup' ? 0 : 1, pressure: type === 'pointerup' ? 0 : 0.4,
+    }));
+    fire('pointerdown', 91, 500, 450);
+    fire('pointerdown', 92, 550, 450);
+    fire('pointerdown', 93, 600, 450);
+    fire('pointerup', 91, 500, 450);
+    fire('pointerup', 92, 550, 450);
+    fire('pointerup', 93, 600, 450);
+  });
+  await page.waitForTimeout(150);
+  expect(await debug(page)).toMatch(/undo=1/);
+  expect(dark(await pixel(page, 300, 240))).toBeTruthy();
+});
+
+test('layers panel stays on screen after drag and rotation', async ({page}) => {
+  await ready(page);
+  await page.evaluate(() => Module._sketch_show_layers(1));
+  await page.waitForTimeout(200);
+  let lay = await layout(page);
+  const grip = lay.layersgrip;
+  await penTap(page, grip.x + grip.w / 2, grip.y + grip.h / 2);
+  const cdp = await page.context().newCDPSession(page);
+  const x0 = grip.x + grip.w / 2;
+  const y0 = grip.y + grip.h / 2;
+  await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: x0, y: y0, pointerType: 'pen'});
+  await cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', x: x0, y: y0, button: 'left', buttons: 1, clickCount: 1, pointerType: 'pen', force: 0.6});
+  for (let i = 1; i <= 6; ++i) {
+    await cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: x0 + i * 40, y: y0 + i * 50, buttons: 1, pointerType: 'pen', force: 0.6});
+  }
+  await cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', x: x0 + 240, y: y0 + 300, button: 'left', pointerType: 'pen'});
+  await page.waitForTimeout(150);
+  await page.setViewportSize({width: 1142, height: 823});
+  await page.waitForTimeout(300);
+  lay = await layout(page);
+  expect(lay.layers.x).toBeGreaterThanOrEqual(0);
+  expect(lay.layers.y).toBeGreaterThanOrEqual(0);
+  expect(lay.layers.x + lay.layers.w).toBeLessThanOrEqual(lay.view.w + 1);
+  expect(lay.layers.y + lay.layers.h).toBeLessThanOrEqual(lay.view.h + 1);
+});
+
+test('picker, recent colours, save, gallery, and forget me', async ({page}) => {
+  await ready(page);
+  await penStroke(page, [[200, 260], [360, 260]]);
+  await page.waitForTimeout(100);
+  let lay = await layout(page);
+  expect(lay.recent0).toBeTruthy();
+  await page.evaluate(() => Module._sketch_show_picker(1));
+  await page.waitForTimeout(200);
+  lay = await layout(page);
+  expect(lay.swatch2).toBeTruthy();
+  await page.evaluate(() => Module._sketch_show_picker(0));
+
+  const downloadPromise = page.waitForEvent('download');
+  lay = await layout(page);
+  await page.mouse.click(lay.save.x + 22, lay.save.y + 22);
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/^sketchbook-\d{4}-\d{2}-\d{2}-\d{4}\.png$/);
+  const path = await download.path();
+  const fs = await import('node:fs');
+  const bytes = fs.readFileSync(path);
+  expect(bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))).toBeTruthy();
+
+  lay = await layout(page);
+  expect(lay.share).toBeFalsy();
+
+  await page.mouse.click(lay.gallery.x + 22, lay.gallery.y + 22);
+  await page.waitForFunction(() => Module.UTF8ToString(Module._sketch_debug_layout()).includes('newdraw='));
+  lay = await layout(page);
+  await page.mouse.click(lay.newdraw.x + 22, lay.newdraw.y + 22);
+  await page.waitForFunction(() => /strokes=0/.test(Module.UTF8ToString(Module._sketch_debug())));
+  await page.waitForTimeout(400);
+  const count = await page.evaluate(() => window.sketchGalleryList().then((rows) => rows.length));
+  expect(count).toBeGreaterThanOrEqual(2);
+
+  const deletedId = await page.evaluate(async () => {
+    const rows = await window.sketchGalleryList();
+    await window.sketchGalleryDelete(rows[0].id);
+    return rows[0].id;
+  });
+  await page.waitForFunction(async (id) => {
+    const rows = await window.sketchGalleryList();
+    return rows.length >= 1 && rows.every((row) => row.id !== id);
+  }, deletedId);
+  const afterDelete = await page.evaluate(() => window.sketchGalleryList().then((rows) => rows.length));
+  expect(afterDelete).toBe(count - 1);
+
+  await page.evaluate(() => window.sketchForgetMe());
+  await page.waitForTimeout(800);
+  await page.waitForFunction(() => window.Module && Module._sketch_debug);
+  const storage = await page.evaluate(() => window.sketchStorageReport());
+  expect(storage.localStorage).toBe(0);
+  expect(storage.indexedDB).toBeLessThanOrEqual(1);
+  expect(await debug(page)).toMatch(/strokes=0/);
+});
