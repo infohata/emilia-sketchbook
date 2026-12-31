@@ -12,8 +12,17 @@
 
   const kindOf = (t) => t === 'pen' ? 1 : t === 'touch' ? 2 : t === 'mouse' ? 0 : 3;
 
+  function eraserContact(e) {
+    const buttons = e.buttons || 0;
+    if ((buttons & 32) === 0) return false;
+    return (e.pressure || 0) > 0 || e.type === 'pointerdown';
+  }
+
   function noTipContact(e) {
-    return ((e.buttons || 0) & 1) === 0;
+    const buttons = e.buttons || 0;
+    // A hovering pen can report buttons 32 with no pressure. That is not a touch.
+    if ((buttons & 1) !== 0) return false;
+    return !eraserContact(e);
   }
 
   function matchesPenId(e) {
@@ -32,6 +41,7 @@
     const buttons = e.buttons || 0;
     const button = typeof e.button === 'number' ? e.button : -1;
     if ((buttons & 2) !== 0) return true;
+    if ((buttons & 32) !== 0) return true;
     if (button === 5) return true;
     if (button === 2 && (isPenLike(e) || recentPen())) return true;
     if ((e.type === 'contextmenu' || e.type === 'auxclick') && (isPenLike(e) || recentPen())) return true;
@@ -131,6 +141,8 @@
     const y = (e.clientY || 0) - r.top;
     let buttons = e.buttons || 0;
     if (sideButtonSignal(e)) buttons |= 2;
+    // Eraser-end contact is buttons 32, often without the tip bit.
+    if (eraserContact(e)) buttons |= 1;
     let kind = kindOf(e.pointerType);
     if (isPenLike(e) || hoverSignal(e) || (!e.pointerType && recentPen() && sideButtonSignal(e)))
       kind = 1;

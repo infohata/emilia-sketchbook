@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.31.1",
+  "version": "2026.12.31.2",
   "entries": [
     {
       "version": "2026.12.16",
@@ -63,6 +63,13 @@
       "title": "Tidy gallery cards",
       "text": "Your drawings sit in neat cards now, with Open, Copy, and Delete in one happy row.",
       "tourStep": 6
+    },
+    {
+      "version": "2026.12.31.2",
+      "date": "2026-12-31",
+      "title": "Eraser no longer gets stuck",
+      "text": "The eraser lets go when you are done, so the pen can draw again.",
+      "tourStep": 3
     }
   ]
 }

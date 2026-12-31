@@ -12,7 +12,7 @@ async function ready(page) {
   await page.evaluate(() => {
     localStorage.setItem('sketchbook.penProfile', JSON.stringify({v:1, pressureMin:0.1, pressureMax:1, penSeen:true, sideButton:true}));
     localStorage.setItem('sketchbook.tourSeen', '1');
-    localStorage.setItem('sketchbook.whatsNewSeen', '2026.12.31.1');
+    localStorage.setItem('sketchbook.whatsNewSeen', '2026.12.31.2');
   });
   await page.goto('/');
   await page.waitForFunction(() => window.Module && Module._sketch_debug && /draw=1/.test(Module.UTF8ToString(Module._sketch_debug())));
@@ -218,7 +218,7 @@ test('picker, recent colours, save, gallery, and forget me', async ({page}) => {
   await page.waitForFunction(() => window.Module && Module._sketch_debug);
   const storage = await page.evaluate(() => window.sketchStorageReport());
   expect(storage.localStorage).toBe(1);
-  expect(await page.evaluate(() => localStorage.getItem('sketchbook.whatsNewSeen'))).toBe('2026.12.31.1');
+  expect(await page.evaluate(() => localStorage.getItem('sketchbook.whatsNewSeen'))).toBe('2026.12.31.2');
   expect(storage.indexedDB).toBeLessThanOrEqual(1);
   expect(await debug(page)).toMatch(/strokes=0/);
 });
@@ -263,7 +263,7 @@ async function freshDraw(page, extra) {
   await page.evaluate((extra) => {
     localStorage.setItem('sketchbook.penProfile', JSON.stringify({v:1, pressureMin:0.1, pressureMax:1, penSeen:true, sideButton:true}));
     localStorage.setItem('sketchbook.tourSeen', '1');
-    localStorage.setItem('sketchbook.whatsNewSeen', '2026.12.31.1');
+    localStorage.setItem('sketchbook.whatsNewSeen', '2026.12.31.2');
     if (extra) extra();
   }, extra);
   await page.goto('/');
@@ -277,7 +277,7 @@ test('tour skips, completes a step, and replays from More', async ({page}) => {
   await page.evaluate(() => {
     localStorage.clear();
     localStorage.setItem('sketchbook.penProfile', JSON.stringify({v:1, pressureMin:0.1, pressureMax:1, penSeen:true, sideButton:true}));
-    localStorage.setItem('sketchbook.whatsNewSeen', '2026.12.31.1');
+    localStorage.setItem('sketchbook.whatsNewSeen', '2026.12.31.2');
   });
   await page.goto('/');
   await page.waitForFunction(() => window.Module && Module._sketch_debug && /tour=1/.test(Module.UTF8ToString(Module._sketch_debug())));
@@ -327,7 +327,7 @@ test('a new install does not open the whole what is new history', async ({page})
   await page.goto('/');
   await page.waitForFunction(() => window.Module && Module._sketch_debug && document.getElementById('splash')?.style.display === 'none');
   const seen = await page.evaluate(() => localStorage.getItem('sketchbook.whatsNewSeen'));
-  expect(seen).toBe('2026.12.31.1');
+  expect(seen).toBe('2026.12.31.2');
 });
 
 async function openGalleryWithDrawings(page, count) {
@@ -586,6 +586,346 @@ test('a gallery card past the thumbnail cache still gets its picture', async ({p
     await page.waitForTimeout(40);
   }
   expect(found).toBeTruthy();
+});
+
+async function penPath(page, points, opts = {}) {
+  await page.evaluate(({points, opts}) => {
+    const c = document.getElementById('canvas');
+    const fire = (type, x, y, buttons, button, pressure) => c.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerType: 'pen', pointerId: opts.id || 7,
+      clientX: x, clientY: y, buttons, button, pressure, tiltX: 4, tiltY: -2,
+    }));
+    const buttons = opts.buttons ?? 1;
+    const button = opts.button ?? 0;
+    fire('pointerdown', points[0][0], points[0][1], buttons, button, 0.7);
+    const moves = opts.moves || points.slice(1).map(([x, y]) => ({x, y, buttons, button: opts.moveButton ?? -1}));
+    for (const move of moves) fire('pointermove', move.x, move.y, move.buttons, move.button ?? -1, 0.7);
+    if (opts.end !== false) {
+      const last = points[points.length - 1];
+      fire(opts.end || 'pointerup', last[0], last[1], opts.endButtons ?? 0, button, 0);
+    }
+  }, {points, opts});
+  await page.waitForTimeout(80);
+}
+
+async function canvasPixel(page, x, y) {
+  await page.waitForTimeout(40);
+  return pixel(page, x, y);
+}
+
+async function clickBrush(page, kind) {
+  const lay = await layout(page);
+  const eraser = lay.eraser;
+  for (let dx = 0; dx <= 280; dx += 6) {
+    await page.mouse.click(eraser.x + eraser.w / 2 - dx, eraser.y + eraser.h / 2);
+    await page.mouse.move(300, 200);
+    await page.waitForTimeout(60);
+    if ((await debug(page)).includes('brush=' + kind)) return;
+  }
+  throw new Error('brush ' + kind + ' was not selected');
+}
+
+test('eraser switches back to each brush and still draws', async ({page}) => {
+  await ready(page);
+  await penPath(page, [[180, 220], [420, 220]]);
+  expect(dark(await canvasPixel(page, 300, 220))).toBeTruthy();
+  for (const [kind, y] of [[0, 260], [1, 300], [2, 340], [3, 380]]) {
+    await clickBrush(page, 4);
+    await penPath(page, [[180, 220], [420, 220]]);
+    expect(dark(await canvasPixel(page, 300, 220))).toBeFalsy();
+    await clickBrush(page, kind);
+    await penPath(page, [[180, y], [420, y]]);
+    const drawn = await canvasPixel(page, 300, y);
+    expect(drawn[0] + drawn[1] + drawn[2]).toBeLessThan(700);
+    await penPath(page, [[180, 220], [420, 220]]);
+    const again = await canvasPixel(page, 300, 220);
+    expect(again[0] + again[1] + again[2]).toBeLessThan(700);
+  }
+});
+
+test('side button and eraser end erase, then drawing returns', async ({page}) => {
+  await ready(page);
+  await penPath(page, [[180, 240], [420, 240]]);
+  await penPath(page, [[180, 240], [420, 240]], {buttons: 3});
+  expect(dark(await canvasPixel(page, 300, 240))).toBeFalsy();
+  await penPath(page, [[180, 280], [420, 280]]);
+  expect(dark(await canvasPixel(page, 300, 280))).toBeTruthy();
+
+  await penPath(page, [[180, 320], [420, 320]]);
+  await penPath(page, [[180, 320], [420, 320]], {buttons: 33, button: 5, moveButton: 5});
+  expect(dark(await canvasPixel(page, 300, 320))).toBeFalsy();
+  await penPath(page, [[180, 360], [420, 360]]);
+  expect(dark(await canvasPixel(page, 300, 360))).toBeTruthy();
+
+  await penPath(page, [[180, 400], [420, 400]]);
+  await penPath(page, [[180, 400], [420, 400]], {
+    buttons: 32, button: 5, moveButton: -1,
+  });
+  expect(dark(await canvasPixel(page, 300, 400))).toBeFalsy();
+  await penPath(page, [[180, 440], [420, 440]]);
+  expect(dark(await canvasPixel(page, 300, 440))).toBeTruthy();
+});
+
+test('side button mid-stroke, cancel, and a dropped button bit do not stick', async ({page}) => {
+  await ready(page);
+  await penPath(page, [[180, 240], [460, 240]], {moves: [
+    {x: 240, y: 240, buttons: 1},
+    {x: 320, y: 240, buttons: 3},
+    {x: 400, y: 240, buttons: 1},
+    {x: 460, y: 240, buttons: 1},
+  ]});
+  expect(dark(await canvasPixel(page, 200, 240))).toBeTruthy();
+  expect(dark(await canvasPixel(page, 270, 240))).toBeFalsy();
+  expect(dark(await canvasPixel(page, 400, 240))).toBeTruthy();
+  await penPath(page, [[180, 280], [420, 280]]);
+  expect(dark(await canvasPixel(page, 300, 280))).toBeTruthy();
+
+  await page.evaluate(() => Module._sketch_set_brush(4));
+  await penPath(page, [[180, 280], [300, 280]], {end: 'pointercancel'});
+  await page.evaluate(() => Module._sketch_set_brush(1));
+  await page.mouse.move(300, 200);
+  await penPath(page, [[180, 320], [420, 320]]);
+  expect(dark(await canvasPixel(page, 300, 320))).toBeTruthy();
+
+  await page.evaluate(() => Module._sketch_set_brush(4));
+  await penPath(page, [[180, 320], [280, 320]], {end: 'lostpointercapture'});
+  await page.evaluate(() => Module._sketch_set_brush(1));
+  await penPath(page, [[180, 360], [420, 360]]);
+  expect(dark(await canvasPixel(page, 300, 360))).toBeTruthy();
+
+  await penPath(page, [[180, 400], [420, 400]]);
+  await page.evaluate(() => {
+    const c = document.getElementById('canvas');
+    c.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 7,
+      clientX: 220, clientY: 400, buttons: 2, button: -1, pressure: 0,
+    }));
+  });
+  await penPath(page, [[180, 400], [420, 400]], {buttons: 1});
+  expect(dark(await canvasPixel(page, 300, 400))).toBeTruthy();
+  await penPath(page, [[180, 440], [420, 440]]);
+  expect(dark(await canvasPixel(page, 300, 440))).toBeTruthy();
+});
+
+test('a hover with bit 32 and a bare contextmenu do not erase the next line', async ({page}) => {
+  await ready(page);
+  await penPath(page, [[180, 240], [420, 240]]);
+  expect(dark(await canvasPixel(page, 300, 240))).toBeTruthy();
+  await page.evaluate(() => {
+    const c = document.getElementById('canvas');
+    for (let x = 180; x <= 420; x += 20) {
+      c.dispatchEvent(new PointerEvent('pointermove', {
+        bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 7,
+        clientX: x, clientY: 240, buttons: 32, button: -1, pressure: 0,
+      }));
+    }
+  });
+  await page.waitForTimeout(80);
+  expect(dark(await canvasPixel(page, 300, 240))).toBeTruthy();
+
+  await page.evaluate(() => {
+    const c = document.getElementById('canvas');
+    c.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, clientX: 220, clientY: 280, button: 0, buttons: 0,
+    }));
+  });
+  await penPath(page, [[180, 280], [420, 280]]);
+  expect(dark(await canvasPixel(page, 300, 280))).toBeTruthy();
+  expect(dark(await canvasPixel(page, 300, 240))).toBeTruthy();
+});
+
+test('drawing works after eraser undo, layer, colour, eyedropper, and the tour', async ({page}) => {
+  await ready(page);
+  await penPath(page, [[180, 240], [420, 240]]);
+  await clickBrush(page, 4);
+  await penPath(page, [[180, 240], [420, 240]]);
+  expect(dark(await canvasPixel(page, 300, 240))).toBeFalsy();
+  await clickBrush(page, 1);
+  let lay = await layout(page);
+  await page.mouse.click(lay.undo.x + 22, lay.undo.y + 22);
+  await page.mouse.move(300, 200);
+  await page.waitForTimeout(80);
+  expect(dark(await canvasPixel(page, 300, 240))).toBeTruthy();
+  lay = await layout(page);
+  await page.mouse.click(lay.redo.x + 22, lay.redo.y + 22);
+  await page.mouse.move(300, 200);
+  await page.waitForTimeout(80);
+  await penPath(page, [[180, 280], [420, 280]]);
+  expect(dark(await canvasPixel(page, 300, 280))).toBeTruthy();
+
+  await page.evaluate(() => { Module._sketch_add_layer(); Module._sketch_select_layer(1); });
+  await penPath(page, [[180, 320], [420, 320]]);
+  expect(dark(await canvasPixel(page, 300, 320))).toBeTruthy();
+  await page.evaluate(() => Module._sketch_select_layer(0));
+  await page.evaluate(() => Module._sketch_set_rgb(0.86, 0.22, 0.24));
+  await penPath(page, [[180, 360], [420, 360]]);
+  const coloured = await canvasPixel(page, 300, 360);
+  expect(coloured[0]).toBeGreaterThan(160);
+  expect(coloured[1]).toBeLessThan(100);
+
+  await page.evaluate(() => Module._sketch_set_eyedropper(1));
+  await penPath(page, [[300, 360], [300, 360]]);
+  await page.waitForTimeout(80);
+  await penPath(page, [[180, 400], [420, 400]]);
+  const picked = await canvasPixel(page, 300, 400);
+  expect(picked[0]).toBeGreaterThan(160);
+
+  await page.evaluate(() => {
+    localStorage.removeItem('sketchbook.tourSeen');
+  });
+  await page.goto('/');
+  await page.waitForFunction(() => window.Module && Module._sketch_debug && /tour=1/.test(Module.UTF8ToString(Module._sketch_debug())));
+  await page.waitForTimeout(400);
+  await page.mouse.move(300, 240);
+  await penPath(page, [[180, 240], [360, 240]]);
+  await page.waitForFunction(() => /step=1/.test(Module.UTF8ToString(Module._sketch_debug())));
+  for (let step = 2; step <= 3; ++step) {
+    lay = await layout(page);
+    await page.mouse.click(lay.tournext.x + 20, lay.tournext.y + 22);
+    await page.mouse.move(300, 200);
+    await page.waitForFunction((step) => new RegExp('step=' + step).test(Module.UTF8ToString(Module._sketch_debug())), step);
+  }
+  lay = await layout(page);
+  await page.touchscreen.tap(lay.eraser.x + 22, lay.eraser.y + 22);
+  await page.waitForTimeout(150);
+  await page.mouse.move(300, 240);
+  await penPath(page, [[220, 280], [360, 280]]);
+  await page.waitForFunction(() => /step=4/.test(Module.UTF8ToString(Module._sketch_debug())));
+  for (let i = 0; i < 5; ++i) {
+    if (/tour=0/.test(await debug(page))) break;
+    lay = await layout(page);
+    await page.mouse.click(lay.tournext.x + 20, lay.tournext.y + 22);
+    await page.mouse.move(300, 200);
+    await page.waitForTimeout(120);
+  }
+  await page.waitForFunction(() => /tour=0/.test(Module.UTF8ToString(Module._sketch_debug())));
+  expect(await debug(page)).toMatch(/brush=1/);
+  await penPath(page, [[180, 460], [420, 460]]);
+  expect(dark(await canvasPixel(page, 300, 460))).toBeTruthy();
+});
+
+async function reachEraseTourStep(page) {
+  await page.evaluate(() => localStorage.removeItem('sketchbook.tourSeen'));
+  await page.goto('/');
+  await page.waitForFunction(() => window.Module && Module._sketch_debug && /tour=1/.test(Module.UTF8ToString(Module._sketch_debug())));
+  await page.waitForTimeout(400);
+  await page.mouse.move(300, 240);
+  await penPath(page, [[180, 240], [360, 240]]);
+  await page.waitForFunction(() => /step=1/.test(Module.UTF8ToString(Module._sketch_debug())));
+  for (let step = 2; step <= 3; ++step) {
+    const lay = await layout(page);
+    await page.mouse.click(lay.tournext.x + 20, lay.tournext.y + 22);
+    await page.mouse.move(300, 200);
+    await page.waitForFunction((step) => new RegExp('step=' + step).test(Module.UTF8ToString(Module._sketch_debug())), step);
+  }
+}
+
+test('tour erase stays an erase until the pen lifts', async ({page}) => {
+  await ready(page);
+  await penPath(page, [[180, 240], [420, 240]]);
+  expect(dark(await canvasPixel(page, 300, 240))).toBeTruthy();
+  await reachEraseTourStep(page);
+  let lay = await layout(page);
+  await page.touchscreen.tap(lay.eraser.x + 22, lay.eraser.y + 22);
+  await page.waitForTimeout(150);
+  await page.mouse.move(300, 240);
+  await page.evaluate(() => {
+    const c = document.getElementById('canvas');
+    c.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 7,
+      clientX: 200, clientY: 240, buttons: 1, button: 0, pressure: 0.7,
+    }));
+  });
+  await page.waitForTimeout(120);
+  expect(await debug(page)).toMatch(/step=3/);
+  expect(await debug(page)).toMatch(/brush=4/);
+  await page.evaluate(() => {
+    const c = document.getElementById('canvas');
+    for (const x of [260, 320, 380, 420]) {
+      c.dispatchEvent(new PointerEvent('pointermove', {
+        bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 7,
+        clientX: x, clientY: 240, buttons: 1, button: -1, pressure: 0.7,
+      }));
+    }
+  });
+  await page.waitForTimeout(80);
+  expect(dark(await canvasPixel(page, 400, 240))).toBeFalsy();
+  expect(await debug(page)).toMatch(/step=3/);
+  await page.evaluate(() => {
+    const c = document.getElementById('canvas');
+    c.dispatchEvent(new PointerEvent('pointerup', {
+      bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 7,
+      clientX: 420, clientY: 240, buttons: 0, button: 0, pressure: 0,
+    }));
+  });
+  await page.waitForFunction(() => /step=4/.test(Module.UTF8ToString(Module._sketch_debug())));
+  expect(await debug(page)).toMatch(/brush=1/);
+});
+
+test('replaying the tour after Skip keeps the brush chosen afterwards', async ({page}) => {
+  await ready(page);
+  await reachEraseTourStep(page);
+  await page.waitForFunction(() => {
+    const text = Module.UTF8ToString(Module._sketch_debug_layout());
+    const skip = text.match(/tourskip=([0-9.]+),([0-9.]+)/);
+    return skip && +skip[2] > 700;
+  });
+  let lay = await layout(page);
+  await page.mouse.click(lay.tourskip.x + lay.tourskip.w * 0.5, lay.tourskip.y + lay.tourskip.h * 0.5);
+  await page.mouse.move(300, 200);
+  await page.waitForFunction(() => /tour=0/.test(Module.UTF8ToString(Module._sketch_debug())));
+  await clickBrush(page, 2);
+  lay = await layout(page);
+  await page.mouse.click(lay.more.x + 22, lay.more.y + 22);
+  await page.waitForFunction(() => Module.UTF8ToString(Module._sketch_debug_layout()).includes('showtour='));
+  lay = await layout(page);
+  await page.mouse.click(lay.showtour.x + 40, lay.showtour.y + 22);
+  await page.mouse.move(300, 200);
+  await page.waitForFunction(() => /tour=1/.test(Module.UTF8ToString(Module._sketch_debug())));
+  expect(await debug(page)).toMatch(/brush=2/);
+});
+
+test('a quick gallery flick does not press Open, and a second touch does not steal the drag', async ({page}) => {
+  await openGalleryWithDrawings(page, 4);
+  await page.setViewportSize({width: 390, height: 844});
+  await page.waitForTimeout(400);
+  const before = await layout(page);
+  const x = before.g0open.x + before.g0open.w * 0.5;
+  const y = before.g0open.y + before.g0open.h * 0.5;
+  await page.evaluate(({x, y}) => {
+    const c = document.getElementById('canvas');
+    const fire = (type, px, py, id) => c.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerType: 'touch', pointerId: id,
+      clientX: px, clientY: py, buttons: type === 'pointerup' ? 0 : 1, pressure: type === 'pointerup' ? 0 : 0.5,
+    }));
+    fire('pointerdown', x, y, 3);
+    fire('pointermove', x, y - 30, 3);
+    fire('pointerup', x, y - 30, 3);
+  }, {x, y});
+  await page.waitForTimeout(200);
+  let after = await layout(page);
+  expect(after.newdraw).toBeTruthy();
+  expect(after.g0open).toBeTruthy();
+
+  const start = after.g0open.y;
+  await page.evaluate(({x, y}) => {
+    const c = document.getElementById('canvas');
+    const fire = (type, px, py, id) => c.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, pointerType: 'touch', pointerId: id,
+      clientX: px, clientY: py, buttons: type === 'pointerup' ? 0 : 1, pressure: type === 'pointerup' ? 0 : 0.5,
+    }));
+    fire('pointerdown', x, y, 4);
+    fire('pointermove', x, y - 40, 4);
+    fire('pointerdown', x + 40, y, 5);
+    fire('pointermove', x + 40, y + 80, 5);
+    fire('pointerup', x + 40, y + 80, 5);
+    fire('pointermove', x, y - 120, 4);
+    fire('pointerup', x, y - 120, 4);
+  }, {x, y: start});
+  await page.waitForTimeout(200);
+  after = await layout(page);
+  expect(after.newdraw).toBeTruthy();
+  expect(after.g0open.y).toBeLessThan(start - 20);
 });
 
 test('what is new shows once, then again after an older seen version', async ({page}) => {

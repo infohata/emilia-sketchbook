@@ -366,6 +366,7 @@ float Canvas::norm_pressure(float pressure) const {
 
 BrushKind Canvas::active_brush(int buttons) const {
     if (brush_ == BrushKind::eraser) return BrushKind::eraser;
+    if ((buttons & 32) != 0) return BrushKind::eraser;
     if (side_eraser_ && (buttons & 2) != 0) return BrushKind::eraser;
     return brush_;
 }
@@ -386,6 +387,7 @@ void Canvas::screen_to_canvas(float sx, float sy, float* cx, float* cy) const {
 float Canvas::preview_radius() const { return std::max(2.0f, size_ * 0.5f); }
 
 void Canvas::begin_stroke(float x, float y, float pressure, float tilt_x, float tilt_y, int buttons) {
+    if (stroking_) end_stroke();
     float cx = 0, cy = 0;
     screen_to_canvas(x, y, &cx, &cy);
     begin_history();
