@@ -362,6 +362,41 @@
     input.click();
   };
 
+  window.sketchWhatsNewData = null;
+  window.sketchLoadWhatsNew = function () {
+    if (window.sketchWhatsNewData) return;
+    try {
+      const req = new XMLHttpRequest();
+      req.open('GET', 'whats-new.json', false);
+      req.send();
+      if (req.status === 200 || req.status === 0) window.sketchWhatsNewData = JSON.parse(req.responseText);
+    } catch (e) {}
+  };
+  window.sketchWhatsNewVersion = function () {
+    window.sketchLoadWhatsNew();
+    return (window.sketchWhatsNewData && window.sketchWhatsNewData.version) || '';
+  };
+  window.sketchWhatsNewCount = function () {
+    window.sketchLoadWhatsNew();
+    return window.sketchWhatsNewData && window.sketchWhatsNewData.entries ? window.sketchWhatsNewData.entries.length : 0;
+  };
+  window.sketchWhatsNewEntry = function (index) {
+    window.sketchLoadWhatsNew();
+    const entries = window.sketchWhatsNewData && window.sketchWhatsNewData.entries;
+    return entries && entries[index] ? entries[index] : null;
+  };
+  window.sketchWhatsNewSeen = function () {
+    try { return localStorage.getItem('sketchbook.whatsNewSeen') || ''; } catch (e) { return ''; }
+  };
+  window.sketchMarkWhatsNewSeen = function () {
+    try { localStorage.setItem('sketchbook.whatsNewSeen', window.sketchWhatsNewVersion()); } catch (e) {}
+  };
+  try {
+    if (!localStorage.getItem('sketchbook.penProfile') && !localStorage.getItem('sketchbook.whatsNewSeen')) {
+      window.sketchMarkWhatsNewSeen();
+    }
+  } catch (e) {}
+
   window.sketchForgetMe = async function () {
     try { localStorage.clear(); } catch (e) {}
     try { await window.sketchStoreClear(); } catch (e) {}

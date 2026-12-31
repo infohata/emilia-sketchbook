@@ -115,6 +115,56 @@ bool write_png_rgba8(int width, int height, const unsigned char* rgba, std::vect
     return write_png(width, height, 8, raw, out);
 }
 
+bool read_png_rgba8(const unsigned char* png, std::size_t nbytes, int& width, int& height,
+                    std::vector<unsigned char>& rgba) {
+    if (!png || nbytes < 33) return false;
+    const unsigned char sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    if (std::memcmp(png, sig, 8) != 0) return false;
+    std::size_t at = 8;
+    width = 0;
+    height = 0;
+    std::vector<unsigned char> idat;
+    while (at + 12 <= nbytes) {
+        const std::uint32_t n = (std::uint32_t(png[at]) << 24) | (std::uint32_t(png[at + 1]) << 16) |
+                                (std::uint32_t(png[at + 2]) << 8) | std::uint32_t(png[at + 3]);
+        if (at + 12 + n > nbytes) return false;
+        const char* type = reinterpret_cast<const char*>(png + at + 4);
+        const unsigned char* data = png + at + 8;
+        if (std::memcmp(type, "IHDR", 4) == 0 && n >= 13) {
+            width = (data[0] << 24) | (data[1] << 16) | (data[2] << 8) | data[3];
+            height = (data[4] << 24) | (data[5] << 16) | (data[6] << 8) | data[7];
+            if (data[8] != 8 || data[9] != 6) return false;
+        } else if (std::memcmp(type, "IDAT", 4) == 0) {
+            idat.insert(idat.end(), data, data + n);
+        } else if (std::memcmp(type, "IEND", 4) == 0) {
+            break;
+        }
+        at += 12 + n;
+    }
+    if (width <= 0 || height <= 0 || idat.size() < 6) return false;
+    std::vector<unsigned char> raw;
+    std::size_t z = 2;
+    while (z + 5 <= idat.size()) {
+        const bool last = (idat[z] & 1) != 0;
+        const unsigned len = idat[z + 1] | (unsigned(idat[z + 2]) << 8);
+        z += 5;
+        if (z + len > idat.size()) return false;
+        raw.insert(raw.end(), idat.begin() + static_cast<std::ptrdiff_t>(z),
+                   idat.begin() + static_cast<std::ptrdiff_t>(z + len));
+        z += len;
+        if (last) break;
+    }
+    const std::size_t stride = static_cast<std::size_t>(width) * 4;
+    if (raw.size() < static_cast<std::size_t>(height) * (stride + 1)) return false;
+    rgba.assign(static_cast<std::size_t>(width * height * 4), 0);
+    for (int y = 0; y < height; ++y) {
+        const unsigned char* row = raw.data() + static_cast<std::size_t>(y) * (stride + 1);
+        if (row[0] != 0) return false;
+        std::memcpy(rgba.data() + static_cast<std::size_t>(y) * stride, row + 1, stride);
+    }
+    return true;
+}
+
 bool write_png_rgba16(int width, int height, const std::uint16_t* rgba, std::vector<unsigned char>& out) {
     if (!rgba) return false;
     std::vector<unsigned char> raw;

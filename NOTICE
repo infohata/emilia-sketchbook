@@ -10,8 +10,8 @@ When you share or adapt the program or its educational content, credit:
 
 The program source is under the Mozilla Public License 2.0 (see LICENSE).
 Original educational content in content/ (lessons, quizzes, art assets,
-scenarios) is under Creative Commons Attribution-NonCommercial-ShareAlike
-4.0 International (see content/LICENSE).
+scenarios, and content/whats-new.json) is under Creative Commons
+Attribution-NonCommercial-ShareAlike 4.0 International (see content/LICENSE).
 
 Commercial use of that educational content is not granted by the CC licence.
 To use it commercially, contact the author through the GitHub repository

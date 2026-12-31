@@ -28,6 +28,7 @@ def main() -> int:
         shutil.copy2(build / name, dest / name)
     for name in SHELL:
         shutil.copy2(WEB / name, dest / name)
+    shutil.copy2(ROOT / "content" / "whats-new.json", dest / "whats-new.json")
     icons = dest / "icons"
     icons.mkdir()
     for icon in (WEB / "icons").glob("*.png"):
@@ -43,6 +44,7 @@ def main() -> int:
         "probe.js",
         "profile.js",
         "store.js",
+        "whats-new.json",
         "manifest.webmanifest",
         "notices.txt",
         "icons/icon-192.png",
