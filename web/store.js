@@ -70,6 +70,7 @@
     if (db.objectStoreNames.contains(legacyStore)) tx.objectStore(legacyStore).delete('drawing');
     await txDone(tx);
     window.sketchCurrentId = id;
+    window.sketchTargetId = id;
   }
 
   async function currentId(db) {
@@ -80,6 +81,10 @@
       req.onsuccess = () => resolve(req.result || null);
       req.onerror = () => reject(req.error);
     });
+  }
+
+  function aimedId() {
+    return window.sketchTargetId || window.sketchCurrentId || null;
   }
 
   window.sketchBeginSave = function (active, brush, size, opacity) {
@@ -144,10 +149,12 @@
     }
     const tx = db.transaction([galleryStore, metaStore], 'readwrite');
     tx.objectStore(galleryStore).put(drawing);
-    if (!window.sketchCurrentId || window.sketchCurrentId === id) tx.objectStore(metaStore).put(id, 'current');
+    const aimed = aimedId();
+    if (!aimed || aimed === id) tx.objectStore(metaStore).put(id, 'current');
     await txDone(tx);
     db.close();
-    if (!window.sketchCurrentId || window.sketchCurrentId === id) window.sketchCurrentId = id;
+    const aimedAfter = aimedId();
+    if (!aimedAfter || aimedAfter === id) window.sketchCurrentId = id;
     if (window.sketchGalleryRefresh) window.sketchGalleryRefresh();
   };
 
@@ -155,7 +162,10 @@
     if (!Module._sketch_reset_document) return;
     Module._sketch_reset_document();
     if (!drawing || !drawing.layers) return;
-    if (drawing.id) window.sketchCurrentId = drawing.id;
+    if (drawing.id) {
+      window.sketchCurrentId = drawing.id;
+      if (!window.sketchTargetId) window.sketchTargetId = drawing.id;
+    }
     drawing.layers.forEach((layer, index) => {
       if (index > 0 && Module._sketch_add_layer) Module._sketch_add_layer();
       const bytes = layer.bytes;
@@ -220,12 +230,14 @@
   };
 
   window.sketchGalleryOpen = async function (id) {
+    window.sketchTargetId = id;
     const db = await openDb();
     const tx = db.transaction(metaStore, 'readwrite');
     tx.objectStore(metaStore).put(id, 'current');
     await txDone(tx);
     db.close();
     window.sketchCurrentId = id;
+    window.sketchTargetId = id;
     return window.sketchStoreLoad();
   };
 
@@ -233,6 +245,7 @@
     const db = await openDb();
     await migrate(db);
     const id = newId();
+    window.sketchTargetId = id;
     const drawing = {id, title: 'New drawing', updated: Date.now(), layers: [], active: 0, brush: 1, size: 10, opacity: 1};
     const tx = db.transaction([galleryStore, metaStore], 'readwrite');
     tx.objectStore(galleryStore).put(drawing);
@@ -240,6 +253,7 @@
     await txDone(tx);
     db.close();
     window.sketchCurrentId = id;
+    window.sketchTargetId = id;
     return drawing;
   };
 

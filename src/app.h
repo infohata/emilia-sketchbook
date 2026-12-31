@@ -154,6 +154,10 @@ private:
     float panel_drag_dy_ = 0;
     bool panels_loaded_ = false;
     bool gallery_open_ = false;
+    bool gallery_drag_ = false;
+    bool gallery_drag_moved_ = false;
+    float gallery_drag_y_ = 0;
+    float gallery_scroll_drag_ = 0;
     bool share_ok_ = false;
     bool quick_open_ = false;
     float quick_x_ = 0;

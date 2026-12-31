@@ -400,6 +400,61 @@ test('gallery cards do not scroll and keep actions in one row', async ({page}) =
   await assertGalleryCards(page);
 });
 
+async function assertOneCardActionsOnScreen(page) {
+  const lay = await layout(page);
+  const view = lay.view;
+  expect(view).toBeTruthy();
+  for (const name of ['g0open', 'g0copy', 'g0delete']) {
+    const button = lay[name];
+    expect(button).toBeTruthy();
+    expect(button.y).toBeGreaterThanOrEqual(-0.5);
+    expect(button.y + button.h).toBeLessThanOrEqual(view.h + 0.5);
+    expect(button.x).toBeGreaterThanOrEqual(-0.5);
+    expect(button.x + button.w).toBeLessThanOrEqual(view.w + 0.5);
+  }
+}
+
+test('one gallery card keeps its actions on screen', async ({page}) => {
+  await openGalleryWithDrawings(page, 1);
+  await page.setViewportSize({width: 1142, height: 823});
+  await page.waitForTimeout(400);
+  await assertOneCardActionsOnScreen(page);
+  let lay = await layout(page);
+  await page.mouse.click(lay.g0delete.x + lay.g0delete.w * 0.5, lay.g0delete.y + lay.g0delete.h * 0.5);
+  await page.waitForFunction(() => Module.UTF8ToString(Module._sketch_debug_layout()).includes('gdelconfirm='));
+  lay = await layout(page);
+  expect(lay.gdelconfirm.y + lay.gdelconfirm.h).toBeLessThanOrEqual(lay.view.h + 0.5);
+  await page.mouse.click(lay.gdelkeep.x + 20, lay.gdelkeep.y + 16);
+
+  await page.setViewportSize({width: 390, height: 844});
+  await page.waitForTimeout(400);
+  await assertOneCardActionsOnScreen(page);
+  lay = await layout(page);
+  await page.mouse.click(lay.g0delete.x + lay.g0delete.w * 0.5, lay.g0delete.y + lay.g0delete.h * 0.5);
+  await page.waitForFunction(() => Module.UTF8ToString(Module._sketch_debug_layout()).includes('gdelconfirm='));
+  lay = await layout(page);
+  expect(lay.gdelconfirm.y + lay.gdelconfirm.h).toBeLessThanOrEqual(lay.view.h + 0.5);
+});
+
+test('gallery list scrolls when dragged with a finger', async ({page}) => {
+  await openGalleryWithDrawings(page, 4);
+  await page.setViewportSize({width: 390, height: 844});
+  await page.waitForTimeout(400);
+  const before = await layout(page);
+  expect(before.g0open).toBeTruthy();
+  const startY = 620;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: 180, y: startY}]});
+  for (let y = startY - 20; y >= startY - 220; y -= 20) {
+    await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x: 180, y}]});
+  }
+  await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+  await cdp.detach();
+  await page.waitForTimeout(300);
+  const after = await layout(page);
+  expect(after.g0open.y).toBeLessThan(before.g0open.y - 20);
+});
+
 test('what is new shows once, then again after an older seen version', async ({page}) => {
   await page.goto('/');
   await page.waitForFunction(() => window.Module && Module._sketch_debug && document.getElementById('splash')?.style.display === 'none');
