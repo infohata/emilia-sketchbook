@@ -391,6 +391,11 @@
   window.sketchMarkWhatsNewSeen = function () {
     try { localStorage.setItem('sketchbook.whatsNewSeen', window.sketchWhatsNewVersion()); } catch (e) {}
   };
+  try {
+    if (!localStorage.getItem('sketchbook.penProfile') && !localStorage.getItem('sketchbook.whatsNewSeen')) {
+      window.sketchMarkWhatsNewSeen();
+    }
+  } catch (e) {}
 
   window.sketchForgetMe = async function () {
     try { localStorage.clear(); } catch (e) {}

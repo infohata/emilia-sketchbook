@@ -169,6 +169,7 @@ private:
     bool tour_active_ = false;
     int tour_step_ = 0;
     bool tour_did_undo_ = false;
+    bool tour_did_erase_ = false;
     int tour_strokes_at_ = 0;
     float tour_zoom_at_ = 1;
     bool whats_open_ = false;
@@ -204,7 +205,9 @@ private:
     void maybe_start_tour();
     void finish_tour();
     void set_tour_step(int step);
-    void save_thumbnail(const std::vector<LayerPixels>& layers, const std::vector<CanvasLayer>& info);
+    void blend_thumbnail(std::vector<unsigned char>& small, int tw, int th, const LayerPixels& pixels,
+                         const CanvasLayer& layer) const;
+    void save_thumbnail(const std::vector<unsigned char>& small, int tw, int th);
     unsigned thumb_texture(int index);
     bool layout_rect(const char* name, float* x, float* y, float* w, float* h) const;
     bool draw_colour_chip(const char* id, CanvasColor colour, float size);

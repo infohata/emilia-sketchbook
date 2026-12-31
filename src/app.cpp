@@ -16,6 +16,7 @@
 #include <backends/imgui_impl_opengl3.h>
 #include <backends/imgui_impl_sdl3.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_opengl.h>
@@ -926,8 +927,21 @@ void App::save_drawing() {
         if (window.sketchBeginSave) window.sketchBeginSave($0, $1, $2, $3);
     }, canvas_->active_layer(), static_cast<int>(canvas_->brush()), static_cast<double>(canvas_->size()),
        static_cast<double>(canvas_->opacity()));
-    std::vector<LayerPixels> saved;
-    std::vector<CanvasLayer> saved_layers;
+    const int src_w = canvas_->pixel_width();
+    const int src_h = canvas_->pixel_height();
+    const int long_side = std::max(src_w, src_h);
+    const float scale = long_side > 256 ? 256.0f / static_cast<float>(long_side) : 1.0f;
+    const int tw = src_w > 0 ? std::max(1, static_cast<int>(src_w * scale)) : 0;
+    const int th = src_h > 0 ? std::max(1, static_cast<int>(src_h * scale)) : 0;
+    std::vector<unsigned char> small;
+    if (tw > 0 && th > 0) {
+        small.assign(static_cast<std::size_t>(tw * th * 4), 255);
+        for (int i = 0; i < tw * th; ++i) {
+            small[static_cast<std::size_t>(i * 4 + 0)] = 250;
+            small[static_cast<std::size_t>(i * 4 + 1)] = 245;
+            small[static_cast<std::size_t>(i * 4 + 2)] = 237;
+        }
+    }
     for (int i = 0; i < canvas_->layer_count(); ++i) {
         LayerPixels pixels;
         if (!canvas_->read_layer(i, pixels)) continue;
@@ -937,10 +951,9 @@ void App::save_drawing() {
                 window.sketchPushSaveLayer($0, $1, $2, $3, $4, $5);
         }, pixels.rgba.data(), static_cast<int>(pixels.rgba.size()), pixels.width, pixels.height,
            layer.visible ? 1 : 0, static_cast<double>(layer.opacity));
-        saved.push_back(std::move(pixels));
-        saved_layers.push_back(layer);
+        if (!small.empty() && layer.visible) blend_thumbnail(small, tw, th, pixels, layer);
     }
-    save_thumbnail(saved, saved_layers);
+    if (!small.empty()) save_thumbnail(small, tw, th);
     EM_ASM({
         if (window.sketchFinishSave) window.sketchFinishSave();
     });
@@ -1680,6 +1693,8 @@ void App::handle_draw_event(const PenEvent& e) {
             hovering_ = false;
             finger_hold_ = false;
             canvas_->begin_stroke(e.x, e.y, pressure, e.tilt_x, e.tilt_y, e.buttons);
+            if (canvas_->brush() == BrushKind::eraser || (profile_side_button_ && (e.buttons & 2) != 0))
+                tour_did_erase_ = true;
         } else if (e.phase == PenPhase::move) {
             const bool contact = (e.buttons & 1) != 0 && pressure > 0.0f;
             if (!contact) {
@@ -1691,8 +1706,12 @@ void App::handle_draw_event(const PenEvent& e) {
                 return;
             } else if (!canvas_->stroking()) {
                 canvas_->begin_stroke(e.x, e.y, pressure, e.tilt_x, e.tilt_y, e.buttons);
+                if (canvas_->brush() == BrushKind::eraser || (profile_side_button_ && (e.buttons & 2) != 0))
+                    tour_did_erase_ = true;
             } else {
                 canvas_->add_point(e.x, e.y, pressure, e.tilt_x, e.tilt_y, e.buttons);
+                if (canvas_->brush() == BrushKind::eraser || (profile_side_button_ && (e.buttons & 2) != 0))
+                    tour_did_erase_ = true;
             }
         }
         return;
@@ -2316,45 +2335,33 @@ void App::finish_tour() {
 void App::set_tour_step(int step) {
     tour_step_ = step;
     tour_did_undo_ = false;
+    tour_did_erase_ = false;
     tour_strokes_at_ = canvas_ ? canvas_->stroke_count() : 0;
     tour_zoom_at_ = canvas_ ? canvas_->zoom() : 1.0f;
 }
 
-void App::save_thumbnail(const std::vector<LayerPixels>& layers, const std::vector<CanvasLayer>& info) {
-    if (!canvas_ || canvas_->pixel_width() <= 0 || canvas_->pixel_height() <= 0 || layers.empty()) return;
-    const int src_w = canvas_->pixel_width();
-    const int src_h = canvas_->pixel_height();
-    const int long_side = std::max(src_w, src_h);
-    const float scale = long_side > 256 ? 256.0f / static_cast<float>(long_side) : 1.0f;
-    const int tw = std::max(1, static_cast<int>(src_w * scale));
-    const int th = std::max(1, static_cast<int>(src_h * scale));
-    std::vector<unsigned char> small(static_cast<std::size_t>(tw * th * 4));
-    for (int i = 0; i < tw * th; ++i) {
-        small[static_cast<std::size_t>(i * 4 + 0)] = 250;
-        small[static_cast<std::size_t>(i * 4 + 1)] = 245;
-        small[static_cast<std::size_t>(i * 4 + 2)] = 237;
-        small[static_cast<std::size_t>(i * 4 + 3)] = 255;
-    }
-    for (std::size_t li = 0; li < layers.size() && li < info.size(); ++li) {
-        const CanvasLayer& layer = info[li];
-        if (!layer.visible) continue;
-        const LayerPixels& pixels = layers[li];
-        for (int y = 0; y < th; ++y) {
-            const int sy = std::min(pixels.height - 1, y * pixels.height / th);
-            for (int x = 0; x < tw; ++x) {
-                const int sx = std::min(pixels.width - 1, x * pixels.width / tw);
-                const std::size_t src = static_cast<std::size_t>((sy * pixels.width + sx) * 4);
-                const std::size_t dst = static_cast<std::size_t>((y * tw + x) * 4);
-                const float sa = (pixels.rgba[src + 3] / 255.0f) * layer.opacity;
-                for (int c = 0; c < 3; ++c) {
-                    const float sc = pixels.rgba[src + static_cast<std::size_t>(c)] * layer.opacity;
-                    small[dst + static_cast<std::size_t>(c)] = static_cast<unsigned char>(
-                        std::clamp(sc + small[dst + static_cast<std::size_t>(c)] * (1.0f - sa), 0.0f, 255.0f));
-                }
-                small[dst + 3] = 255;
+void App::blend_thumbnail(std::vector<unsigned char>& small, int tw, int th, const LayerPixels& pixels,
+                          const CanvasLayer& layer) const {
+    if (tw <= 0 || th <= 0 || pixels.width <= 0 || pixels.height <= 0) return;
+    for (int y = 0; y < th; ++y) {
+        const int sy = std::min(pixels.height - 1, y * pixels.height / th);
+        for (int x = 0; x < tw; ++x) {
+            const int sx = std::min(pixels.width - 1, x * pixels.width / tw);
+            const std::size_t src = static_cast<std::size_t>((sy * pixels.width + sx) * 4);
+            const std::size_t dst = static_cast<std::size_t>((y * tw + x) * 4);
+            const float sa = (pixels.rgba[src + 3] / 255.0f) * layer.opacity;
+            for (int c = 0; c < 3; ++c) {
+                const float sc = pixels.rgba[src + static_cast<std::size_t>(c)] * layer.opacity;
+                small[dst + static_cast<std::size_t>(c)] = static_cast<unsigned char>(
+                    std::clamp(sc + small[dst + static_cast<std::size_t>(c)] * (1.0f - sa), 0.0f, 255.0f));
             }
+            small[dst + 3] = 255;
         }
     }
+}
+
+void App::save_thumbnail(const std::vector<unsigned char>& small, int tw, int th) {
+    if (tw <= 0 || th <= 0 || small.size() < static_cast<std::size_t>(tw * th * 4)) return;
     std::vector<unsigned char> png;
     if (!write_png_rgba8(tw, th, small.data(), png)) return;
 #ifdef __EMSCRIPTEN__
@@ -2432,11 +2439,12 @@ unsigned App::thumb_texture(int index) {
 
 void App::draw_tour() {
     const ImGuiViewport* vp = ImGui::GetMainViewport();
-    static const char* lines[] = {
+    const char* lines[] = {
         "Pen draws. Fingers move the page. Your turn: draw a little line, or tap Next.",
         "Pinch to zoom, and twist to turn the page. Try it, or tap Next.",
         "Your turn! Tap with two fingers to undo. Three fingers redo. Or tap Next.",
-        "Hold the side button to erase. Try it, or tap Next.",
+        profile_side_button_ ? "Hold the side button to erase. Try it, or tap Next."
+                             : "Tap the eraser, then rub something out. Or tap Next.",
         "Tap a colour on the dock. Long-press the page for more colours, and pin a favourite.",
         "Open Layers, then drag the panel by its title.",
         "Save keeps a picture. Gallery holds your drawings. Share shows up when the tablet can.",
@@ -2450,7 +2458,7 @@ void App::draw_tour() {
     if (tour_step_ == 0 && canvas_ && canvas_->stroke_count() > tour_strokes_at_) set_tour_step(1);
     else if (tour_step_ == 1 && canvas_ && std::fabs(canvas_->zoom() - tour_zoom_at_) > 0.05f) set_tour_step(2);
     else if (tour_step_ == 2 && tour_did_undo_) set_tour_step(3);
-    else if (tour_step_ == 3 && canvas_ && canvas_->brush() == BrushKind::eraser) set_tour_step(4);
+    else if (tour_step_ == 3 && tour_did_erase_) set_tour_step(4);
 
     float sx = vp->WorkPos.x + vp->WorkSize.x * 0.5f - 70.0f;
     float sy = vp->WorkPos.y + vp->WorkSize.y * 0.28f;
@@ -2465,8 +2473,7 @@ void App::draw_tour() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::Begin("tour-dim", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus |
-                     ImGuiWindowFlags_NoBackground);
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground);
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const ImU32 dim = IM_COL32(30, 24, 28, 150);
     const float x0 = vp->WorkPos.x, y0 = vp->WorkPos.y;
@@ -2508,6 +2515,8 @@ void App::draw_tour() {
     note_layout("tourskip");
     note_window("tour");
     ImGui::End();
+    if (ImGuiWindow* dim = ImGui::FindWindowByName("tour-dim")) ImGui::BringWindowToDisplayFront(dim);
+    if (ImGuiWindow* bubble = ImGui::FindWindowByName("tour")) ImGui::BringWindowToDisplayFront(bubble);
 }
 
 void App::draw_whats_new() {

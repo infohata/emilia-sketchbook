@@ -217,7 +217,8 @@ test('picker, recent colours, save, gallery, and forget me', async ({page}) => {
   await page.waitForTimeout(800);
   await page.waitForFunction(() => window.Module && Module._sketch_debug);
   const storage = await page.evaluate(() => window.sketchStorageReport());
-  expect(storage.localStorage).toBe(0);
+  expect(storage.localStorage).toBe(1);
+  expect(await page.evaluate(() => localStorage.getItem('sketchbook.whatsNewSeen'))).toBe('2026.12.31');
   expect(storage.indexedDB).toBeLessThanOrEqual(1);
   expect(await debug(page)).toMatch(/strokes=0/);
 });
@@ -304,6 +305,29 @@ test('tour skips, completes a step, and replays from More', async ({page}) => {
   lay = await layout(page);
   await page.mouse.click(lay.showtour.x + 40, lay.showtour.y + 22);
   await page.waitForFunction(() => /tour=1/.test(Module.UTF8ToString(Module._sketch_debug())));
+
+  for (let step = 1; step <= 3; ++step) {
+    lay = await layout(page);
+    await page.mouse.click(lay.tournext.x + 20, lay.tournext.y + 22);
+    await page.waitForFunction((step) => new RegExp('step=' + step).test(Module.UTF8ToString(Module._sketch_debug())), step);
+  }
+  lay = await layout(page);
+  await page.touchscreen.tap(lay.eraser.x + 22, lay.eraser.y + 22);
+  await page.waitForTimeout(150);
+  expect(await debug(page)).toMatch(/step=3/);
+  await page.mouse.move(300, 240);
+  await penStroke(page, [[220, 280], [360, 280]]);
+  await page.waitForFunction(() => /step=4/.test(Module.UTF8ToString(Module._sketch_debug())));
+});
+
+test('a new install does not open the whole what is new history', async ({page}) => {
+  await page.goto('/');
+  await page.waitForFunction(() => window.Module && Module._sketch_debug && document.getElementById('splash')?.style.display === 'none');
+  await page.evaluate(() => localStorage.clear());
+  await page.goto('/');
+  await page.waitForFunction(() => window.Module && Module._sketch_debug && document.getElementById('splash')?.style.display === 'none');
+  const seen = await page.evaluate(() => localStorage.getItem('sketchbook.whatsNewSeen'));
+  expect(seen).toBe('2026.12.31');
 });
 
 test('what is new shows once, then again after an older seen version', async ({page}) => {
