@@ -9,11 +9,15 @@
   let penDowns = 0;
   let penUps = 0;
   let penOpen = false;
+  let eraseHeld = false;
+  let eraseBitOnContact = false;
 
   const kindOf = (t) => t === 'pen' ? 1 : t === 'touch' ? 2 : t === 'mouse' ? 0 : 3;
 
   function noTipContact(e) {
-    return ((e.buttons || 0) & 1) === 0;
+    const buttons = e.buttons || 0;
+    // Eraser-end contact reports buttons 32 and often leaves the tip bit clear.
+    return (buttons & 1) === 0 && (buttons & 32) === 0;
   }
 
   function matchesPenId(e) {
@@ -32,10 +36,47 @@
     const buttons = e.buttons || 0;
     const button = typeof e.button === 'number' ? e.button : -1;
     if ((buttons & 2) !== 0) return true;
+    if ((buttons & 32) !== 0) return true;
     if (button === 5) return true;
     if (button === 2 && (isPenLike(e) || recentPen())) return true;
     if ((e.type === 'contextmenu' || e.type === 'auxclick') && (isPenLike(e) || recentPen())) return true;
     return false;
+  }
+
+  function tipContact(e, buttons) {
+    if ((buttons & 1) !== 0 || (buttons & 32) !== 0) return true;
+    if (e.type === 'pointerdown' && (e.pressure || 0) > 0) return true;
+    return false;
+  }
+
+  function noteEraseHold(e, buttons) {
+    const pen = isPenLike(e) || e.pointerType === 'pen';
+    if (!pen && e.type !== 'contextmenu' && e.type !== 'auxclick') return;
+    if (e.type === 'pointerup' || e.type === 'pointercancel' || e.type === 'lostpointercapture' ||
+        e.type === 'pointerleave') {
+      eraseHeld = false;
+      eraseBitOnContact = false;
+      return;
+    }
+    const contact = tipContact(e, buttons) || e.type === 'pointerdown';
+    if (sideButtonSignal(e) || (buttons & 32) !== 0) {
+      eraseHeld = true;
+      if (contact) eraseBitOnContact = true;
+      return;
+    }
+    // Some pens report the button only while hovering. Keep that hold through contact
+    // until the tip lifts. If contact itself reported the button and then dropped it,
+    // the button was released mid-stroke.
+    if (contact && eraseBitOnContact) {
+      eraseHeld = false;
+      eraseBitOnContact = false;
+      return;
+    }
+    if (!contact && (e.pressure || 0) === 0 &&
+        (e.type === 'pointermove' || e.type === 'pointerrawupdate')) {
+      eraseHeld = false;
+      eraseBitOnContact = false;
+    }
   }
 
   function hoverSignal(e) {
@@ -130,7 +171,11 @@
     const x = (e.clientX || 0) - r.left;
     const y = (e.clientY || 0) - r.top;
     let buttons = e.buttons || 0;
-    if (sideButtonSignal(e)) buttons |= 2;
+    noteEraseHold(e, buttons);
+    if (sideButtonSignal(e) || eraseHeld) buttons |= 2;
+    // Eraser-end contact is buttons 32, often without the tip bit.
+    if ((buttons & 32) !== 0 && ((e.pressure || 0) > 0 || e.type === 'pointerdown' || phase === 0 || phase === 1))
+      buttons |= 1;
     let kind = kindOf(e.pointerType);
     if (isPenLike(e) || hoverSignal(e) || (!e.pointerType && recentPen() && sideButtonSignal(e)))
       kind = 1;

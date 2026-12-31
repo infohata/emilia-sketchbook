@@ -156,6 +156,7 @@ private:
     bool gallery_open_ = false;
     bool gallery_drag_ = false;
     bool gallery_drag_moved_ = false;
+    int gallery_drag_id_ = -1;
     float gallery_drag_start_x_ = 0;
     float gallery_drag_start_y_ = 0;
     float gallery_drag_y_ = 0;
@@ -176,6 +177,7 @@ private:
     int tour_step_ = 0;
     bool tour_did_undo_ = false;
     bool tour_did_erase_ = false;
+    int tour_brush_before_erase_ = 1;
     int tour_strokes_at_ = 0;
     float tour_zoom_at_ = 1;
     bool whats_open_ = false;
@@ -210,6 +212,7 @@ private:
     void draw_whats_new();
     void maybe_start_tour();
     void finish_tour();
+    void restore_tour_brush();
     void set_tour_step(int step);
     void blend_thumbnail(std::vector<unsigned char>& small, int tw, int th, const LayerPixels& pixels,
                          const CanvasLayer& layer) const;

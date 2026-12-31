@@ -1707,20 +1707,22 @@ void App::handle_draw_event(const PenEvent& e) {
             return;
         }
         if (e.phase == PenPhase::down) {
+            if (gallery_drag_) return;
             gallery_drag_ = true;
+            gallery_drag_id_ = e.pointer_id;
             gallery_drag_moved_ = false;
             gallery_drag_start_x_ = e.x;
             gallery_drag_start_y_ = e.y;
             gallery_drag_y_ = e.y;
             hovering_ = false;
-        } else if (e.phase == PenPhase::move && gallery_drag_) {
+        } else if (e.phase == PenPhase::move && gallery_drag_ && e.pointer_id == gallery_drag_id_) {
             const float dx = e.x - gallery_drag_start_x_;
             const float from_start = e.y - gallery_drag_start_y_;
             if (!gallery_drag_moved_ && dx * dx + from_start * from_start >= 64.0f) gallery_drag_moved_ = true;
             const float dy = e.y - gallery_drag_y_;
             if (gallery_drag_moved_) gallery_scroll_drag_ += dy;
             gallery_drag_y_ = e.y;
-        } else if (e.phase == PenPhase::up || e.phase == PenPhase::leave) {
+        } else if ((e.phase == PenPhase::up || e.phase == PenPhase::leave) && e.pointer_id == gallery_drag_id_) {
             gallery_drag_ = false;
             hovering_ = false;
         }
@@ -1749,15 +1751,17 @@ void App::handle_draw_event(const PenEvent& e) {
         }
         if (blocked && e.phase == PenPhase::down) return;
         if (eyedropper_) return;
-        const float pressure = e.pressure > 0 ? e.pressure : ((e.buttons & 1) ? 0.5f : 0.0f);
+        const bool tip = (e.buttons & 1) != 0 || (e.buttons & 32) != 0 || e.button == 5;
+        const float pressure = e.pressure > 0 ? e.pressure : (tip ? 0.5f : 0.0f);
         if (e.phase == PenPhase::down) {
             hovering_ = false;
             finger_hold_ = false;
             canvas_->begin_stroke(e.x, e.y, pressure, e.tilt_x, e.tilt_y, e.buttons);
-            if (canvas_->brush() == BrushKind::eraser || (profile_side_button_ && (e.buttons & 2) != 0))
+            if (canvas_->brush() == BrushKind::eraser || (e.buttons & 32) != 0 || e.button == 5 ||
+                (profile_side_button_ && (e.buttons & 2) != 0))
                 tour_did_erase_ = true;
         } else if (e.phase == PenPhase::move) {
-            const bool contact = (e.buttons & 1) != 0 && pressure > 0.0f;
+            const bool contact = tip && pressure > 0.0f;
             if (!contact) {
                 canvas_->end_stroke();
                 hovering_ = profile_hover_;
@@ -1767,11 +1771,13 @@ void App::handle_draw_event(const PenEvent& e) {
                 return;
             } else if (!canvas_->stroking()) {
                 canvas_->begin_stroke(e.x, e.y, pressure, e.tilt_x, e.tilt_y, e.buttons);
-                if (canvas_->brush() == BrushKind::eraser || (profile_side_button_ && (e.buttons & 2) != 0))
+                if (canvas_->brush() == BrushKind::eraser || (e.buttons & 32) != 0 || e.button == 5 ||
+                    (profile_side_button_ && (e.buttons & 2) != 0))
                     tour_did_erase_ = true;
             } else {
                 canvas_->add_point(e.x, e.y, pressure, e.tilt_x, e.tilt_y, e.buttons);
-                if (canvas_->brush() == BrushKind::eraser || (profile_side_button_ && (e.buttons & 2) != 0))
+                if (canvas_->brush() == BrushKind::eraser || (e.buttons & 32) != 0 || e.button == 5 ||
+                    (profile_side_button_ && (e.buttons & 2) != 0))
                     tour_did_erase_ = true;
             }
         }
@@ -2330,7 +2336,8 @@ void App::draw_gallery() {
         ImGui::IsMouseDragging(ImGuiMouseButton_Left, 10.0f) && !ImGui::IsAnyItemActive()) {
         ImGui::SetScrollY(ImGui::GetScrollY() - ImGui::GetIO().MouseDelta.y);
     }
-    if (!gallery_drag_) gallery_drag_moved_ = false;
+    if (!gallery_drag_ && ImGui::GetCurrentContext() && ImGui::GetCurrentContext()->InputEventsQueue.empty())
+        gallery_drag_moved_ = false;
     ImGui::End();
     ImGui::PopStyleColor();
 }
@@ -2479,7 +2486,12 @@ void App::maybe_start_tour() {
     set_tour_step(0);
 }
 
+void App::restore_tour_brush() {
+    if (tour_step_ == 3 && canvas_) canvas_->set_brush(static_cast<BrushKind>(tour_brush_before_erase_));
+}
+
 void App::finish_tour() {
+    restore_tour_brush();
     tour_active_ = false;
 #ifdef __EMSCRIPTEN__
     EM_ASM({ try { localStorage.setItem('sketchbook.tourSeen', '1'); } catch (e) {} });
@@ -2487,6 +2499,8 @@ void App::finish_tour() {
 }
 
 void App::set_tour_step(int step) {
+    if (tour_step_ == 3 && step != 3) restore_tour_brush();
+    if (step == 3 && canvas_) tour_brush_before_erase_ = static_cast<int>(canvas_->brush());
     tour_step_ = step;
     tour_did_undo_ = false;
     tour_did_erase_ = false;
