@@ -702,9 +702,36 @@ test('side button mid-stroke, cancel, and a dropped button bit do not stick', as
     }));
   });
   await penPath(page, [[180, 400], [420, 400]], {buttons: 1});
-  expect(dark(await canvasPixel(page, 300, 400))).toBeFalsy();
+  expect(dark(await canvasPixel(page, 300, 400))).toBeTruthy();
   await penPath(page, [[180, 440], [420, 440]]);
   expect(dark(await canvasPixel(page, 300, 440))).toBeTruthy();
+});
+
+test('a hover with bit 32 and a bare contextmenu do not erase the next line', async ({page}) => {
+  await ready(page);
+  await penPath(page, [[180, 240], [420, 240]]);
+  expect(dark(await canvasPixel(page, 300, 240))).toBeTruthy();
+  await page.evaluate(() => {
+    const c = document.getElementById('canvas');
+    for (let x = 180; x <= 420; x += 20) {
+      c.dispatchEvent(new PointerEvent('pointermove', {
+        bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 7,
+        clientX: x, clientY: 240, buttons: 32, button: -1, pressure: 0,
+      }));
+    }
+  });
+  await page.waitForTimeout(80);
+  expect(dark(await canvasPixel(page, 300, 240))).toBeTruthy();
+
+  await page.evaluate(() => {
+    const c = document.getElementById('canvas');
+    c.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, clientX: 220, clientY: 280, button: 0, buttons: 0,
+    }));
+  });
+  await penPath(page, [[180, 280], [420, 280]]);
+  expect(dark(await canvasPixel(page, 300, 280))).toBeTruthy();
+  expect(dark(await canvasPixel(page, 300, 240))).toBeTruthy();
 });
 
 test('drawing works after eraser undo, layer, colour, eyedropper, and the tour', async ({page}) => {
@@ -752,7 +779,7 @@ test('drawing works after eraser undo, layer, colour, eyedropper, and the tour',
   await page.mouse.move(300, 240);
   await penPath(page, [[180, 240], [360, 240]]);
   await page.waitForFunction(() => /step=1/.test(Module.UTF8ToString(Module._sketch_debug())));
-  for (let step = 1; step <= 2; ++step) {
+  for (let step = 2; step <= 3; ++step) {
     lay = await layout(page);
     await page.mouse.click(lay.tournext.x + 20, lay.tournext.y + 22);
     await page.mouse.move(300, 200);
