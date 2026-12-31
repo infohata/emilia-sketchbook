@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.31",
+  "version": "2026.12.31.1",
   "entries": [
     {
       "version": "2026.12.16",
@@ -56,6 +56,13 @@
       "title": "A tour of the sketchbook",
       "text": "New here? The tour shows the pen, fingers, colours, and saving. Replay it from More.",
       "tourStep": 0
+    },
+    {
+      "version": "2026.12.31.1",
+      "date": "2026-12-31",
+      "title": "Tidy gallery cards",
+      "text": "Your drawings sit in neat cards now, with Open, Copy, and Delete in one happy row.",
+      "tourStep": 6
     }
   ]
 }
