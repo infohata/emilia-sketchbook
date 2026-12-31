@@ -352,30 +352,50 @@ async function openGalleryWithDrawings(page, count) {
 }
 
 async function assertGalleryCards(page) {
-  const lay = await layout(page);
-  for (let i = 0; i < 3; ++i) {
-    const scroll = lay['g' + i + 'scroll'];
-    const open = lay['g' + i + 'open'];
-    const copy = lay['g' + i + 'copy'];
-    const del = lay['g' + i + 'delete'];
-    expect(scroll).toBeTruthy();
-    expect(scroll.w).toBeLessThanOrEqual(scroll.h + 0.5);
-    expect(open).toBeTruthy();
-    expect(copy).toBeTruthy();
-    expect(del).toBeTruthy();
-    expect(Math.abs(open.y - copy.y)).toBeLessThan(1.5);
-    expect(Math.abs(copy.y - del.y)).toBeLessThan(1.5);
-    expect(open.x).toBeLessThan(copy.x);
-    expect(copy.x).toBeLessThan(del.x);
-    expect(open.w).toBeGreaterThanOrEqual(44);
-    expect(open.h).toBeGreaterThanOrEqual(44);
+  const seen = new Set();
+  for (let step = 0; step < 6; ++step) {
+    const lay = await layout(page);
+    for (const fit of ['newfit', 'backfit']) {
+      if (!lay[fit]) continue;
+      expect(lay[fit].w).toBeLessThanOrEqual(lay[fit].h + 0.5);
+    }
+    for (let i = 0; i < 3; ++i) {
+      const open = lay['g' + i + 'open'];
+      const copy = lay['g' + i + 'copy'];
+      const del = lay['g' + i + 'delete'];
+      const scroll = lay['g' + i + 'scroll'];
+      if (!open || open.h < 44) continue;
+      expect(scroll).toBeTruthy();
+      expect(scroll.w).toBeLessThanOrEqual(scroll.h + 0.5);
+      expect(copy).toBeTruthy();
+      expect(del).toBeTruthy();
+      expect(Math.abs(open.y - copy.y)).toBeLessThan(1.5);
+      expect(Math.abs(copy.y - del.y)).toBeLessThan(1.5);
+      expect(open.x).toBeLessThan(copy.x);
+      expect(copy.x).toBeLessThan(del.x);
+      expect(open.w).toBeGreaterThanOrEqual(44);
+      for (const fit of ['openfit', 'copyfit', 'delfit']) {
+        const label = lay['g' + i + fit];
+        expect(label).toBeTruthy();
+        expect(label.w).toBeLessThanOrEqual(label.h + 0.5);
+      }
+      seen.add(i);
+    }
+    if (seen.size === 3) return;
+    await page.mouse.move(180, 420);
+    await page.mouse.wheel(0, 420);
+    await page.waitForTimeout(250);
   }
+  expect([...seen].sort()).toEqual([0, 1, 2]);
 }
 
 test('gallery cards do not scroll and keep actions in one row', async ({page}) => {
   await openGalleryWithDrawings(page, 3);
   await assertGalleryCards(page);
   await page.setViewportSize({width: 1142, height: 823});
+  await page.waitForTimeout(400);
+  await assertGalleryCards(page);
+  await page.setViewportSize({width: 390, height: 844});
   await page.waitForTimeout(400);
   await assertGalleryCards(page);
 });

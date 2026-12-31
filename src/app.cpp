@@ -1316,7 +1316,9 @@ bool labeled_icon_button(const char* id, Icon icon, const char* label, float wid
     }
     draw_icon(ImGui::GetWindowDrawList(), icon, ImVec2((a.x + b.x) * 0.5f, a.y + 22.0f), 36.0f, ink);
     const ImVec2 text = ImGui::CalcTextSize(label);
+    ImGui::GetWindowDrawList()->PushClipRect(a, b, true);
     ImGui::GetWindowDrawList()->AddText(ImVec2((a.x + b.x - text.x) * 0.5f, b.y - text.y - 6.0f), ink, label);
+    ImGui::GetWindowDrawList()->PopClipRect();
     if (tip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
     if (danger) ImGui::PopStyleColor(3);
     ImGui::PopID();
@@ -2112,7 +2114,8 @@ void App::draw_gallery() {
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.98f, 0.96f, 0.93f, 1.0f));
     ImGui::Begin("gallery", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
     ImGui::TextUnformatted("My drawings");
-    if (labeled_icon_button("newdraw", Icon::add, "New", 72.0f, false, "Start a new drawing")) {
+    const float header_w = std::max(72.0f, ImGui::CalcTextSize("Back").x + 24.0f);
+    if (labeled_icon_button("newdraw", Icon::add, "New", header_w, false, "Start a new drawing")) {
 #ifdef __EMSCRIPTEN__
         EM_ASM({
             if (!window.sketchGalleryNew) return;
@@ -2124,12 +2127,26 @@ void App::draw_gallery() {
         gallery_open_ = false;
     }
     note_layout("newdraw");
+    {
+        const std::size_t fit_used = std::strlen(layout_debug_);
+        if (fit_used + 80 < sizeof(layout_debug_)) {
+            std::snprintf(layout_debug_ + fit_used, sizeof(layout_debug_) - fit_used, "newfit=%.1f,%.1f\n",
+                          ImGui::CalcTextSize("New").x, header_w - 8.0f);
+        }
+    }
     ImGui::SameLine();
-    if (labeled_icon_button("closegallery", Icon::close, "Back", 72.0f, false, "Back to drawing")) {
+    if (labeled_icon_button("closegallery", Icon::close, "Back", header_w, false, "Back to drawing")) {
         gallery_open_ = false;
 #ifdef __EMSCRIPTEN__
         EM_ASM({ window.sketchGalleryPendingDelete = null; });
 #endif
+    }
+    {
+        const std::size_t fit_used = std::strlen(layout_debug_);
+        if (fit_used + 80 < sizeof(layout_debug_)) {
+            std::snprintf(layout_debug_ + fit_used, sizeof(layout_debug_) - fit_used, "backfit=%.1f,%.1f\n",
+                          ImGui::CalcTextSize("Back").x, header_w - 8.0f);
+        }
     }
 #ifdef __EMSCRIPTEN__
     const int count = EM_ASM_INT({
@@ -2137,8 +2154,11 @@ void App::draw_gallery() {
     });
     const float gap = 12.0f;
     const float avail = ImGui::GetContentRegionAvail().x;
-    const float min_card = 208.0f;
-    const int cols = std::max(1, static_cast<int>((avail + gap) / (min_card + gap)));
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float min_btn = std::max(52.0f, ImGui::CalcTextSize("Delete").x + 20.0f);
+    const float min_card = min_btn * 3.0f + spacing * 2.0f + 24.0f;
+    int cols = std::max(1, static_cast<int>((avail + gap) / (min_card + gap)));
+    if (count > 0 && count < cols) cols = count;
     const float card_w = (avail - gap * static_cast<float>(cols - 1)) / static_cast<float>(cols);
     for (int i = 0; i < count; ++i) {
         char id[32] = "";
@@ -2163,7 +2183,7 @@ void App::draw_gallery() {
         const float thumb_h = std::max(48.0f, inner * aspect);
         const ImGuiStyle& style = ImGui::GetStyle();
         const float card_h = style.WindowPadding.y * 2.0f + thumb_h + style.ItemSpacing.y + ImGui::GetTextLineHeight() +
-                             style.ItemSpacing.y + 64.0f + 4.0f;
+                             style.ItemSpacing.y + 64.0f + 16.0f;
         ImGui::BeginChild(id, ImVec2(card_w, card_h), true,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         if (tex) {
@@ -2175,9 +2195,8 @@ void App::draw_gallery() {
             ImGui::Dummy(ImVec2(inner, std::max(0.0f, thumb_h - ImGui::GetTextLineHeight() - 16.0f)));
         }
         ImGui::TextUnformatted(title);
-        const float row = ImGui::GetContentRegionAvail().x;
-        const float spacing = ImGui::GetStyle().ItemSpacing.x;
-        const float btn_w = std::max(44.0f, (row - spacing * 2.0f) / 3.0f);
+        const float row = std::max(min_card - 24.0f, card_w - ImGui::GetStyle().WindowPadding.x * 2.0f);
+        const float btn_w = std::max(min_btn, (row - spacing * 2.0f) / 3.0f);
         char open_id[16];
         char copy_id[16];
         char delete_id[16];
@@ -2215,6 +2234,17 @@ void App::draw_gallery() {
             }, i);
         }
         note_layout(delete_id);
+        const char* fit_names[] = {"g%dopenfit", "g%dcopyfit", "g%ddelfit"};
+        const char* fit_labels[] = {"Open", "Copy", "Delete"};
+        for (int f = 0; f < 3; ++f) {
+            char fit_id[16];
+            std::snprintf(fit_id, sizeof(fit_id), fit_names[f], i);
+            const std::size_t fit_used = std::strlen(layout_debug_);
+            if (fit_used + 80 < sizeof(layout_debug_)) {
+                std::snprintf(layout_debug_ + fit_used, sizeof(layout_debug_) - fit_used, "%s=%.1f,%.1f\n", fit_id,
+                              ImGui::CalcTextSize(fit_labels[f]).x, btn_w - 8.0f);
+            }
+        }
         const float client_h = ImGui::GetWindowSize().y;
         const float scroll_h = client_h + ImGui::GetScrollMaxY();
         const std::size_t used = std::strlen(layout_debug_);
