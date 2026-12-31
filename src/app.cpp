@@ -1709,11 +1709,15 @@ void App::handle_draw_event(const PenEvent& e) {
         if (e.phase == PenPhase::down) {
             gallery_drag_ = true;
             gallery_drag_moved_ = false;
+            gallery_drag_start_x_ = e.x;
+            gallery_drag_start_y_ = e.y;
             gallery_drag_y_ = e.y;
             hovering_ = false;
         } else if (e.phase == PenPhase::move && gallery_drag_) {
+            const float dx = e.x - gallery_drag_start_x_;
+            const float from_start = e.y - gallery_drag_start_y_;
+            if (!gallery_drag_moved_ && dx * dx + from_start * from_start >= 64.0f) gallery_drag_moved_ = true;
             const float dy = e.y - gallery_drag_y_;
-            if (std::fabs(dy) > 0.5f) gallery_drag_moved_ = true;
             if (gallery_drag_moved_) gallery_scroll_drag_ += dy;
             gallery_drag_y_ = e.y;
         } else if (e.phase == PenPhase::up || e.phase == PenPhase::leave) {
@@ -2136,6 +2140,11 @@ void App::draw_gallery() {
     ImGui::SetNextWindowSize(vp->WorkSize);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.98f, 0.96f, 0.93f, 1.0f));
     ImGui::Begin("gallery", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
+    if (gallery_drag_moved_) {
+        // The list moves with the finger, so a button can stay under it. Cancel the press
+        // before the buttons are submitted, including on the release frame.
+        ImGui::ClearActiveID();
+    }
     if (gallery_scroll_drag_ != 0.0f) {
         // Finger and pen drags do not always arrive as mouse-wheel events.
         ImGui::SetScrollY(ImGui::GetScrollY() - gallery_scroll_drag_);
@@ -2317,10 +2326,11 @@ void App::draw_gallery() {
         note_layout("gdelkeep");
     }
 #endif
-    if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) &&
+    if (!gallery_drag_moved_ && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) &&
         ImGui::IsMouseDragging(ImGuiMouseButton_Left, 10.0f) && !ImGui::IsAnyItemActive()) {
         ImGui::SetScrollY(ImGui::GetScrollY() - ImGui::GetIO().MouseDelta.y);
     }
+    if (!gallery_drag_) gallery_drag_moved_ = false;
     ImGui::End();
     ImGui::PopStyleColor();
 }

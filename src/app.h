@@ -135,7 +135,7 @@ private:
     CanvasColor recent_[10]{};
     int recent_count_ = 0;
     char debug_[8192]{};
-    char layout_debug_[4096]{};
+    char layout_debug_[32768]{};
     void note_layout(const char* name);
     void load_panels();
     void save_panels();
@@ -156,6 +156,8 @@ private:
     bool gallery_open_ = false;
     bool gallery_drag_ = false;
     bool gallery_drag_moved_ = false;
+    float gallery_drag_start_x_ = 0;
+    float gallery_drag_start_y_ = 0;
     float gallery_drag_y_ = 0;
     float gallery_scroll_drag_ = 0;
     bool share_ok_ = false;

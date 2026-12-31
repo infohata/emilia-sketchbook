@@ -28,7 +28,7 @@ function layout(page) {
     const text = Module.UTF8ToString(Module._sketch_debug_layout());
     const out = {};
     for (const line of text.split('\n')) {
-      const m = line.match(/^([a-z0-9]+)=([0-9.]+),([0-9.]+)(?:,([0-9.]+),([0-9.]+))?$/);
+      const m = line.match(/^([a-z0-9]+)=(-?[0-9.]+),(-?[0-9.]+)(?:,(-?[0-9.]+),(-?[0-9.]+))?$/);
       if (!m) continue;
       out[m[1]] = m[4] ? {x:+m[2], y:+m[3], w:+m[4], h:+m[5]} : {w:+m[2], h:+m[3]};
     }
@@ -453,6 +453,139 @@ test('gallery list scrolls when dragged with a finger', async ({page}) => {
   await page.waitForTimeout(300);
   const after = await layout(page);
   expect(after.g0open.y).toBeLessThan(before.g0open.y - 20);
+});
+
+test('a drag that starts on Open scrolls and does not open or copy', async ({page}) => {
+  await openGalleryWithDrawings(page, 4);
+  await page.setViewportSize({width: 390, height: 844});
+  await page.waitForTimeout(400);
+  const before = await layout(page);
+  expect(before.g0open).toBeTruthy();
+  const countBefore = await page.evaluate(() => window.sketchGalleryList().then((rows) => rows.length));
+  const x = before.g0open.x + before.g0open.w * 0.5;
+  const y = before.g0open.y + before.g0open.h * 0.5;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x, y}]});
+  for (let step = 1; step <= 10; ++step) {
+    await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x, y: y - step * 18}]});
+  }
+  await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+  await cdp.detach();
+  await page.waitForTimeout(400);
+  const after = await layout(page);
+  expect(after.newdraw).toBeTruthy();
+  expect(after.g0open).toBeTruthy();
+  expect(after.g0open.y).toBeLessThan(before.g0open.y - 20);
+  const countAfter = await page.evaluate(() => window.sketchGalleryList().then((rows) => rows.length));
+  expect(countAfter).toBe(countBefore);
+  expect(await debug(page)).toMatch(/draw=1/);
+});
+
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const value of bytes) {
+    c ^= value;
+    for (let k = 0; k < 8; ++k) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function solidThumbPng(width, height, rgb) {
+  const raw = [];
+  for (let y = 0; y < height; ++y) {
+    raw.push(0);
+    for (let x = 0; x < width; ++x) raw.push(rgb[0], rgb[1], rgb[2], 255);
+  }
+  const zlib = [0x78, 0x01];
+  let offset = 0;
+  while (offset < raw.length) {
+    const n = Math.min(65535, raw.length - offset);
+    const last = offset + n >= raw.length;
+    zlib.push(last ? 1 : 0, n & 0xff, n >> 8, (~n) & 0xff, ((~n) >> 8) & 0xff);
+    for (let i = 0; i < n; ++i) zlib.push(raw[offset + i]);
+    offset += n;
+  }
+  let a = 1;
+  let b = 0;
+  for (const value of raw) {
+    a = (a + value) % 65521;
+    b = (b + a) % 65521;
+  }
+  zlib.push((b >> 8) & 0xff, b & 0xff, (a >> 8) & 0xff, a & 0xff);
+  const chunk = (type, data) => {
+    const body = [...type].map((ch) => ch.charCodeAt(0)).concat(data);
+    const crc = crc32(body);
+    return [(data.length >>> 24) & 0xff, (data.length >>> 16) & 0xff, (data.length >>> 8) & 0xff, data.length & 0xff, ...body, (crc >>> 24) & 0xff, (crc >>> 16) & 0xff, (crc >>> 8) & 0xff, crc & 0xff];
+  };
+  const ihdr = [(width >>> 24) & 0xff, (width >>> 16) & 0xff, (width >>> 8) & 0xff, width & 0xff, (height >>> 24) & 0xff, (height >>> 16) & 0xff, (height >>> 8) & 0xff, height & 0xff, 8, 6, 0, 0, 0];
+  return Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, ...chunk('IHDR', ihdr), ...chunk('IDAT', zlib), ...chunk('IEND', [])]);
+}
+
+test('a gallery card past the thumbnail cache still gets its picture', async ({page}) => {
+  await ready(page);
+  const bytes = Array.from(solidThumbPng(16, 16, [255, 0, 170]));
+  const last = await page.evaluate(async (thumbBytes) => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open('sketchbook.drawings', 2);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const tx = db.transaction('gallery', 'readwrite');
+    const store = tx.objectStore('gallery');
+    const now = Date.now();
+    const bytes = new Uint8Array(thumbBytes);
+    for (let i = 0; i < 70; ++i) {
+      store.put({
+        id: 'seed' + i,
+        title: 'Drawing ' + i,
+        updated: now - 1000 - i,
+        layers: [],
+        active: 0,
+        brush: 1,
+        size: 10,
+        opacity: 1,
+        thumb: {w: 16, h: 16, bytes},
+      });
+    }
+    await new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+    return (await window.sketchGalleryList()).length - 1;
+  }, bytes);
+  expect(last).toBeGreaterThan(64);
+  let lay = await layout(page);
+  await page.mouse.click(lay.gallery.x + 22, lay.gallery.y + 22);
+  await page.waitForFunction(() => Module.UTF8ToString(Module._sketch_debug_layout()).includes('g0open='));
+  await page.setViewportSize({width: 390, height: 844});
+  await page.waitForTimeout(300);
+  const openName = 'g' + last + 'open';
+  let found = false;
+  for (let step = 0; step < 80; ++step) {
+    lay = await layout(page);
+    const open = lay[openName];
+    if (open && open.h > 20 && open.y > 40 && open.y + open.h < lay.view.h - 4) {
+      await page.waitForTimeout(250);
+      const png = await shot(page);
+      const top = Math.max(0, Math.floor(open.y - 160));
+      const bottom = Math.max(top + 1, Math.floor(open.y - 28));
+      for (let y = top; y < bottom && !found; y += 2) {
+        for (let x = Math.floor(open.x); x < open.x + open.w; x += 2) {
+          const sample = pixelOf(png, x, y);
+          if (sample[0] > 200 && sample[1] < 40 && sample[2] > 120) {
+            found = true;
+            break;
+          }
+        }
+      }
+      if (found) break;
+    }
+    await page.mouse.move(180, 420);
+    await page.mouse.wheel(0, 1800);
+    await page.waitForTimeout(40);
+  }
+  expect(found).toBeTruthy();
 });
 
 test('what is new shows once, then again after an older seen version', async ({page}) => {
