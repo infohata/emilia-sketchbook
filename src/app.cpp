@@ -1126,7 +1126,7 @@ enum class Icon {
     drop, glow, lighter, darker, close, warm, cool,
     pencil, ink, marker, airbrush, eraser, clear, setup,
     undo, redo, layers, picture, more, add, up, down, trash, save, forget,
-    gallery, share, heart
+    gallery, share, heart, copy, open
 };
 
 void draw_icon(ImDrawList* draw, Icon icon, ImVec2 c, float s, ImU32 col) {
@@ -1233,6 +1233,14 @@ void draw_icon(ImDrawList* draw, Icon icon, ImVec2 c, float s, ImU32 col) {
         draw->AddCircle(c, s * 0.24f, col, 0, 2.2f);
         draw->AddLine(ImVec2(c.x - s * 0.12f, c.y - s * 0.12f), ImVec2(c.x + s * 0.12f, c.y + s * 0.12f), col, 2.4f);
         draw->AddLine(ImVec2(c.x + s * 0.12f, c.y - s * 0.12f), ImVec2(c.x - s * 0.12f, c.y + s * 0.12f), col, 2.4f);
+    } else if (icon == Icon::copy) {
+        draw->AddRect(ImVec2(c.x - s * 0.20f, c.y - s * 0.08f), ImVec2(c.x + s * 0.08f, c.y + s * 0.22f), col, 2.0f, 0, 2.0f);
+        draw->AddRect(ImVec2(c.x - s * 0.08f, c.y - s * 0.22f), ImVec2(c.x + s * 0.20f, c.y + s * 0.08f), col, 2.0f, 0, 2.0f);
+    } else if (icon == Icon::open) {
+        draw->AddRect(ImVec2(c.x - s * 0.22f, c.y - s * 0.16f), ImVec2(c.x + s * 0.10f, c.y + s * 0.20f), col, 2.0f, 0, 2.0f);
+        draw->AddLine(ImVec2(c.x - s * 0.02f, c.y), ImVec2(c.x + s * 0.24f, c.y), col, 2.2f);
+        draw->AddLine(ImVec2(c.x + s * 0.10f, c.y - s * 0.12f), ImVec2(c.x + s * 0.24f, c.y), col, 2.2f);
+        draw->AddLine(ImVec2(c.x + s * 0.10f, c.y + s * 0.12f), ImVec2(c.x + s * 0.24f, c.y), col, 2.2f);
     } else {
         draw->AddRect(ImVec2(c.x - s * 0.22f, c.y - s * 0.22f), ImVec2(c.x + s * 0.22f, c.y + s * 0.22f), col, 3.0f, 0,
                       2.0f);
@@ -1289,6 +1297,30 @@ bool flow_same_line(float width) {
         return true;
     }
     return false;
+}
+
+bool labeled_icon_button(const char* id, Icon icon, const char* label, float width, bool danger, const char* tip) {
+    ImGui::PushID(id);
+    if (danger) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.72f, 0.28f, 0.30f, 1));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.80f, 0.34f, 0.36f, 1));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.62f, 0.22f, 0.24f, 1));
+    }
+    const float height = 64.0f;
+    const bool pressed = ImGui::Button("##lab", ImVec2(width, height));
+    const ImVec2 a = ImGui::GetItemRectMin();
+    const ImVec2 b = ImGui::GetItemRectMax();
+    const ImU32 ink = danger ? IM_COL32(255, 246, 242, 255) : IM_COL32(250, 247, 240, 255);
+    if (!danger) {
+        ImGui::GetWindowDrawList()->AddRectFilled(a, b, IM_COL32(36, 92, 112, 255), 10.0f);
+    }
+    draw_icon(ImGui::GetWindowDrawList(), icon, ImVec2((a.x + b.x) * 0.5f, a.y + 22.0f), 36.0f, ink);
+    const ImVec2 text = ImGui::CalcTextSize(label);
+    ImGui::GetWindowDrawList()->AddText(ImVec2((a.x + b.x - text.x) * 0.5f, b.y - text.y - 6.0f), ink, label);
+    if (tip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+    if (danger) ImGui::PopStyleColor(3);
+    ImGui::PopID();
+    return pressed;
 }
 
 bool icon_button(const char* id, Icon icon, float size, bool on, const char* tip = nullptr) {
@@ -2080,7 +2112,7 @@ void App::draw_gallery() {
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.98f, 0.96f, 0.93f, 1.0f));
     ImGui::Begin("gallery", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
     ImGui::TextUnformatted("My drawings");
-    if (icon_button("newdraw", Icon::add, 44, false, "New drawing")) {
+    if (labeled_icon_button("newdraw", Icon::add, "New", 72.0f, false, "Start a new drawing")) {
 #ifdef __EMSCRIPTEN__
         EM_ASM({
             if (!window.sketchGalleryNew) return;
@@ -2093,7 +2125,7 @@ void App::draw_gallery() {
     }
     note_layout("newdraw");
     ImGui::SameLine();
-    if (icon_button("closegallery", Icon::close, 44, false, "Back to drawing")) {
+    if (labeled_icon_button("closegallery", Icon::close, "Back", 72.0f, false, "Back to drawing")) {
         gallery_open_ = false;
 #ifdef __EMSCRIPTEN__
         EM_ASM({ window.sketchGalleryPendingDelete = null; });
@@ -2103,6 +2135,11 @@ void App::draw_gallery() {
     const int count = EM_ASM_INT({
         return window.sketchGalleryCache ? window.sketchGalleryCache.length : 0;
     });
+    const float gap = 12.0f;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float min_card = 208.0f;
+    const int cols = std::max(1, static_cast<int>((avail + gap) / (min_card + gap)));
+    const float card_w = (avail - gap * static_cast<float>(cols - 1)) / static_cast<float>(cols);
     for (int i = 0; i < count; ++i) {
         char id[32] = "";
         char title[48] = "My drawing";
@@ -2112,25 +2149,44 @@ void App::draw_gallery() {
             stringToUTF8(row ? (row.title || "My drawing") : "", $2, 48);
         }, i, id, title);
         ImGui::PushID(i);
-        ImGui::BeginChild(id, ImVec2(200, 320), true);
-        const bool shown = ImGui::IsRectVisible(ImVec2(168.0f, 88.0f));
-        const unsigned tex = shown ? thumb_texture(i) : 0;
+        const float inner = std::max(44.0f, card_w - 16.0f);
+        float aspect = 0.72f;
+        if (canvas_ && canvas_->pixel_width() > 0)
+            aspect = static_cast<float>(canvas_->pixel_height()) / static_cast<float>(canvas_->pixel_width());
+        const unsigned tex = thumb_texture(i);
         if (tex) {
-            float iw = 168.0f, ih = 88.0f;
             for (int t = 0; t < thumb_count_; ++t) {
                 if (thumbs_[t].tex != tex || thumbs_[t].w <= 0 || thumbs_[t].h <= 0) continue;
-                const float scale = std::min(168.0f / thumbs_[t].w, 88.0f / thumbs_[t].h);
-                iw = thumbs_[t].w * scale;
-                ih = thumbs_[t].h * scale;
+                aspect = static_cast<float>(thumbs_[t].h) / static_cast<float>(thumbs_[t].w);
             }
-            ImGui::Image(static_cast<ImTextureID>(static_cast<intptr_t>(tex)), ImVec2(iw, ih));
         }
-        else {
-            ImGui::Dummy(ImVec2(168, 72));
+        const float thumb_h = std::max(48.0f, inner * aspect);
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float card_h = style.WindowPadding.y * 2.0f + thumb_h + style.ItemSpacing.y + ImGui::GetTextLineHeight() +
+                             style.ItemSpacing.y + 64.0f + 4.0f;
+        ImGui::BeginChild(id, ImVec2(card_w, card_h), true,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        if (tex) {
+            ImGui::Image(static_cast<ImTextureID>(static_cast<intptr_t>(tex)), ImVec2(inner, thumb_h));
+        } else {
+            ImGui::Dummy(ImVec2(inner, thumb_h));
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() - thumb_h + 8.0f);
             ImGui::TextUnformatted("Picture coming soon");
+            ImGui::Dummy(ImVec2(inner, std::max(0.0f, thumb_h - ImGui::GetTextLineHeight() - 16.0f)));
         }
         ImGui::TextUnformatted(title);
-        if (dark_button("Open", 72, 44)) {
+        const float row = ImGui::GetContentRegionAvail().x;
+        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        const float btn_w = std::max(44.0f, (row - spacing * 2.0f) / 3.0f);
+        char open_id[16];
+        char copy_id[16];
+        char delete_id[16];
+        char scroll_id[16];
+        std::snprintf(open_id, sizeof(open_id), "g%dopen", i);
+        std::snprintf(copy_id, sizeof(copy_id), "g%dcopy", i);
+        std::snprintf(delete_id, sizeof(delete_id), "g%ddelete", i);
+        std::snprintf(scroll_id, sizeof(scroll_id), "g%dscroll", i);
+        if (labeled_icon_button("open", Icon::open, "Open", btn_w, false, "Open this drawing")) {
             EM_ASM({
                 const row = window.sketchGalleryCache && window.sketchGalleryCache[$0];
                 if (!row || !window.sketchGalleryOpen) return;
@@ -2140,7 +2196,9 @@ void App::draw_gallery() {
             }, i);
             gallery_open_ = false;
         }
-        if (light_button("Copy", 72, 44)) {
+        note_layout(open_id);
+        ImGui::SameLine();
+        if (labeled_icon_button("copy", Icon::copy, "Copy", btn_w, false, "Make a copy")) {
             EM_ASM({
                 const row = window.sketchGalleryCache && window.sketchGalleryCache[$0];
                 if (row && window.sketchGalleryDuplicate) window.sketchGalleryDuplicate(row.id).then(function () {
@@ -2148,15 +2206,25 @@ void App::draw_gallery() {
                 });
             }, i);
         }
-        if (light_button("Delete", 84, 44)) {
+        note_layout(copy_id);
+        ImGui::SameLine();
+        if (labeled_icon_button("delete", Icon::trash, "Delete", btn_w, true, "Delete this drawing")) {
             EM_ASM({
                 const row = window.sketchGalleryCache && window.sketchGalleryCache[$0];
                 window.sketchGalleryPendingDelete = row ? row.id : null;
             }, i);
         }
+        note_layout(delete_id);
+        const float client_h = ImGui::GetWindowSize().y;
+        const float scroll_h = client_h + ImGui::GetScrollMaxY();
+        const std::size_t used = std::strlen(layout_debug_);
+        if (used + 80 < sizeof(layout_debug_)) {
+            std::snprintf(layout_debug_ + used, sizeof(layout_debug_) - used, "%s=%.1f,%.1f\n", scroll_id, scroll_h,
+                          client_h);
+        }
         ImGui::EndChild();
         ImGui::PopID();
-        flow_same_line(210.0f);
+        if ((i + 1) % cols != 0) ImGui::SameLine(0.0f, gap);
     }
     const int pending = EM_ASM_INT({ return window.sketchGalleryPendingDelete ? 1 : 0; });
     if (pending) {

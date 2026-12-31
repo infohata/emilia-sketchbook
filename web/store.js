@@ -144,10 +144,10 @@
     }
     const tx = db.transaction([galleryStore, metaStore], 'readwrite');
     tx.objectStore(galleryStore).put(drawing);
-    tx.objectStore(metaStore).put(id, 'current');
+    if (!window.sketchCurrentId || window.sketchCurrentId === id) tx.objectStore(metaStore).put(id, 'current');
     await txDone(tx);
     db.close();
-    window.sketchCurrentId = id;
+    if (!window.sketchCurrentId || window.sketchCurrentId === id) window.sketchCurrentId = id;
     if (window.sketchGalleryRefresh) window.sketchGalleryRefresh();
   };
 
@@ -184,10 +184,20 @@
   };
 
   let refreshBusy = false;
+  let refreshAgain = false;
   window.sketchGalleryRefresh = function () {
-    if (refreshBusy) return;
+    if (refreshBusy) {
+      refreshAgain = true;
+      return;
+    }
     refreshBusy = true;
-    window.sketchGalleryList().then((rows) => { window.sketchGalleryCache = rows; }).catch(() => {}).finally(() => { refreshBusy = false; });
+    window.sketchGalleryList().then((rows) => { window.sketchGalleryCache = rows; }).catch(() => {}).finally(() => {
+      refreshBusy = false;
+      if (refreshAgain) {
+        refreshAgain = false;
+        window.sketchGalleryRefresh();
+      }
+    });
   };
 
   window.sketchGalleryList = async function () {

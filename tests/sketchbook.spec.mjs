@@ -12,7 +12,7 @@ async function ready(page) {
   await page.evaluate(() => {
     localStorage.setItem('sketchbook.penProfile', JSON.stringify({v:1, pressureMin:0.1, pressureMax:1, penSeen:true, sideButton:true}));
     localStorage.setItem('sketchbook.tourSeen', '1');
-    localStorage.setItem('sketchbook.whatsNewSeen', '2026.12.31');
+    localStorage.setItem('sketchbook.whatsNewSeen', '2026.12.31.1');
   });
   await page.goto('/');
   await page.waitForFunction(() => window.Module && Module._sketch_debug && /draw=1/.test(Module.UTF8ToString(Module._sketch_debug())));
@@ -218,7 +218,7 @@ test('picker, recent colours, save, gallery, and forget me', async ({page}) => {
   await page.waitForFunction(() => window.Module && Module._sketch_debug);
   const storage = await page.evaluate(() => window.sketchStorageReport());
   expect(storage.localStorage).toBe(1);
-  expect(await page.evaluate(() => localStorage.getItem('sketchbook.whatsNewSeen'))).toBe('2026.12.31');
+  expect(await page.evaluate(() => localStorage.getItem('sketchbook.whatsNewSeen'))).toBe('2026.12.31.1');
   expect(storage.indexedDB).toBeLessThanOrEqual(1);
   expect(await debug(page)).toMatch(/strokes=0/);
 });
@@ -263,7 +263,7 @@ async function freshDraw(page, extra) {
   await page.evaluate((extra) => {
     localStorage.setItem('sketchbook.penProfile', JSON.stringify({v:1, pressureMin:0.1, pressureMax:1, penSeen:true, sideButton:true}));
     localStorage.setItem('sketchbook.tourSeen', '1');
-    localStorage.setItem('sketchbook.whatsNewSeen', '2026.12.31');
+    localStorage.setItem('sketchbook.whatsNewSeen', '2026.12.31.1');
     if (extra) extra();
   }, extra);
   await page.goto('/');
@@ -277,7 +277,7 @@ test('tour skips, completes a step, and replays from More', async ({page}) => {
   await page.evaluate(() => {
     localStorage.clear();
     localStorage.setItem('sketchbook.penProfile', JSON.stringify({v:1, pressureMin:0.1, pressureMax:1, penSeen:true, sideButton:true}));
-    localStorage.setItem('sketchbook.whatsNewSeen', '2026.12.31');
+    localStorage.setItem('sketchbook.whatsNewSeen', '2026.12.31.1');
   });
   await page.goto('/');
   await page.waitForFunction(() => window.Module && Module._sketch_debug && /tour=1/.test(Module.UTF8ToString(Module._sketch_debug())));
@@ -327,7 +327,57 @@ test('a new install does not open the whole what is new history', async ({page})
   await page.goto('/');
   await page.waitForFunction(() => window.Module && Module._sketch_debug && document.getElementById('splash')?.style.display === 'none');
   const seen = await page.evaluate(() => localStorage.getItem('sketchbook.whatsNewSeen'));
-  expect(seen).toBe('2026.12.31');
+  expect(seen).toBe('2026.12.31.1');
+});
+
+async function openGalleryWithDrawings(page, count) {
+  await ready(page);
+  for (let i = 0; i < count; ++i) {
+    await penStroke(page, [[180, 240 + i * 20], [400, 240 + i * 20]]);
+    await page.evaluate(() => Module._sketch_flush_save());
+    await page.waitForTimeout(400);
+    if (i + 1 < count) {
+      let lay = await layout(page);
+      await page.mouse.click(lay.gallery.x + 22, lay.gallery.y + 22);
+      await page.waitForFunction(() => Module.UTF8ToString(Module._sketch_debug_layout()).includes('newdraw='));
+      lay = await layout(page);
+      await page.mouse.click(lay.newdraw.x + 22, lay.newdraw.y + 22);
+      await page.waitForFunction(() => /strokes=0/.test(Module.UTF8ToString(Module._sketch_debug())));
+      await page.waitForTimeout(300);
+    }
+  }
+  const lay = await layout(page);
+  await page.mouse.click(lay.gallery.x + 22, lay.gallery.y + 22);
+  await page.waitForFunction(() => Module.UTF8ToString(Module._sketch_debug_layout()).includes('g0open='));
+}
+
+async function assertGalleryCards(page) {
+  const lay = await layout(page);
+  for (let i = 0; i < 3; ++i) {
+    const scroll = lay['g' + i + 'scroll'];
+    const open = lay['g' + i + 'open'];
+    const copy = lay['g' + i + 'copy'];
+    const del = lay['g' + i + 'delete'];
+    expect(scroll).toBeTruthy();
+    expect(scroll.w).toBeLessThanOrEqual(scroll.h + 0.5);
+    expect(open).toBeTruthy();
+    expect(copy).toBeTruthy();
+    expect(del).toBeTruthy();
+    expect(Math.abs(open.y - copy.y)).toBeLessThan(1.5);
+    expect(Math.abs(copy.y - del.y)).toBeLessThan(1.5);
+    expect(open.x).toBeLessThan(copy.x);
+    expect(copy.x).toBeLessThan(del.x);
+    expect(open.w).toBeGreaterThanOrEqual(44);
+    expect(open.h).toBeGreaterThanOrEqual(44);
+  }
+}
+
+test('gallery cards do not scroll and keep actions in one row', async ({page}) => {
+  await openGalleryWithDrawings(page, 3);
+  await assertGalleryCards(page);
+  await page.setViewportSize({width: 1142, height: 823});
+  await page.waitForTimeout(400);
+  await assertGalleryCards(page);
 });
 
 test('what is new shows once, then again after an older seen version', async ({page}) => {
