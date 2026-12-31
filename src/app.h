@@ -188,8 +188,9 @@ private:
         unsigned tex = 0;
         int w = 0;
         int h = 0;
+        double updated = 0;
     };
-    ThumbTex thumbs_[24]{};
+    ThumbTex thumbs_[64]{};
     int thumb_count_ = 0;
     void load_favourites();
     void save_favourites();
@@ -200,6 +201,7 @@ private:
     void draw_whats_new();
     void maybe_start_tour();
     void finish_tour();
+    void set_tour_step(int step);
     void save_thumbnail();
     unsigned thumb_texture(int index);
     bool layout_rect(const char* name, float* x, float* y, float* w, float* h) const;
