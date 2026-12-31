@@ -1933,6 +1933,7 @@ void App::draw_canvas_ui() {
     if (icon_button("gallery", Icon::gallery, btn_h, gallery_open_, "My drawings")) {
         save_drawing();
         gallery_open_ = true;
+        clear_gallery_drag();
         for (int i = 0; i < thumb_count_; ++i)
             if (thumbs_[i].tex) glDeleteTextures(1, &thumbs_[i].tex);
         thumb_count_ = 0;
@@ -2168,6 +2169,7 @@ void App::draw_gallery() {
         });
 #endif
         gallery_open_ = false;
+        clear_gallery_drag();
     }
     note_layout("newdraw");
     {
@@ -2180,6 +2182,7 @@ void App::draw_gallery() {
     ImGui::SameLine();
     if (labeled_icon_button("closegallery", Icon::close, "Back", header_w, false, "Back to drawing")) {
         gallery_open_ = false;
+        clear_gallery_drag();
 #ifdef __EMSCRIPTEN__
         EM_ASM({ window.sketchGalleryPendingDelete = null; });
 #endif
@@ -2269,6 +2272,7 @@ void App::draw_gallery() {
                 });
             }, i);
             gallery_open_ = false;
+            clear_gallery_drag();
         }
         note_layout(open_id);
         ImGui::SameLine();
@@ -2486,12 +2490,20 @@ void App::maybe_start_tour() {
     set_tour_step(0);
 }
 
+void App::clear_gallery_drag() {
+    gallery_drag_ = false;
+    gallery_drag_moved_ = false;
+    gallery_drag_id_ = -1;
+    gallery_scroll_drag_ = 0;
+}
+
 void App::restore_tour_brush() {
     if (tour_step_ == 3 && canvas_) canvas_->set_brush(static_cast<BrushKind>(tour_brush_before_erase_));
 }
 
 void App::finish_tour() {
     restore_tour_brush();
+    tour_step_ = 0;
     tour_active_ = false;
 #ifdef __EMSCRIPTEN__
     EM_ASM({ try { localStorage.setItem('sketchbook.tourSeen', '1'); } catch (e) {} });
@@ -2626,7 +2638,7 @@ void App::draw_tour() {
     if (tour_step_ == 0 && canvas_ && canvas_->stroke_count() > tour_strokes_at_) set_tour_step(1);
     else if (tour_step_ == 1 && canvas_ && std::fabs(canvas_->zoom() - tour_zoom_at_) > 0.05f) set_tour_step(2);
     else if (tour_step_ == 2 && tour_did_undo_) set_tour_step(3);
-    else if (tour_step_ == 3 && tour_did_erase_) set_tour_step(4);
+    else if (tour_step_ == 3 && tour_did_erase_ && !(canvas_ && canvas_->stroking())) set_tour_step(4);
 
     float sx = vp->WorkPos.x + vp->WorkSize.x * 0.5f - 70.0f;
     float sy = vp->WorkPos.y + vp->WorkSize.y * 0.28f;

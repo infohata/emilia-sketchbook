@@ -34,7 +34,10 @@ public:
     void download_png();
     void download_png_sharp();
     void share_png();
-    void show_gallery(bool open) { gallery_open_ = open; }
+    void show_gallery(bool open) {
+        gallery_open_ = open;
+        clear_gallery_drag();
+    }
     void reset_document();
     int add_layer();
     void show_layers(bool open) { layers_open_ = open; }
@@ -213,6 +216,7 @@ private:
     void maybe_start_tour();
     void finish_tour();
     void restore_tour_brush();
+    void clear_gallery_drag();
     void set_tour_step(int step);
     void blend_thumbnail(std::vector<unsigned char>& small, int tw, int th, const LayerPixels& pixels,
                          const CanvasLayer& layer) const;

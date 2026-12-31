@@ -777,6 +777,87 @@ test('drawing works after eraser undo, layer, colour, eyedropper, and the tour',
   expect(dark(await canvasPixel(page, 300, 460))).toBeTruthy();
 });
 
+async function reachEraseTourStep(page) {
+  await page.evaluate(() => localStorage.removeItem('sketchbook.tourSeen'));
+  await page.goto('/');
+  await page.waitForFunction(() => window.Module && Module._sketch_debug && /tour=1/.test(Module.UTF8ToString(Module._sketch_debug())));
+  await page.waitForTimeout(400);
+  await page.mouse.move(300, 240);
+  await penPath(page, [[180, 240], [360, 240]]);
+  await page.waitForFunction(() => /step=1/.test(Module.UTF8ToString(Module._sketch_debug())));
+  for (let step = 2; step <= 3; ++step) {
+    const lay = await layout(page);
+    await page.mouse.click(lay.tournext.x + 20, lay.tournext.y + 22);
+    await page.mouse.move(300, 200);
+    await page.waitForFunction((step) => new RegExp('step=' + step).test(Module.UTF8ToString(Module._sketch_debug())), step);
+  }
+}
+
+test('tour erase stays an erase until the pen lifts', async ({page}) => {
+  await ready(page);
+  await penPath(page, [[180, 240], [420, 240]]);
+  expect(dark(await canvasPixel(page, 300, 240))).toBeTruthy();
+  await reachEraseTourStep(page);
+  let lay = await layout(page);
+  await page.touchscreen.tap(lay.eraser.x + 22, lay.eraser.y + 22);
+  await page.waitForTimeout(150);
+  await page.mouse.move(300, 240);
+  await page.evaluate(() => {
+    const c = document.getElementById('canvas');
+    c.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 7,
+      clientX: 200, clientY: 240, buttons: 1, button: 0, pressure: 0.7,
+    }));
+  });
+  await page.waitForTimeout(120);
+  expect(await debug(page)).toMatch(/step=3/);
+  expect(await debug(page)).toMatch(/brush=4/);
+  await page.evaluate(() => {
+    const c = document.getElementById('canvas');
+    for (const x of [260, 320, 380, 420]) {
+      c.dispatchEvent(new PointerEvent('pointermove', {
+        bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 7,
+        clientX: x, clientY: 240, buttons: 1, button: -1, pressure: 0.7,
+      }));
+    }
+  });
+  await page.waitForTimeout(80);
+  expect(dark(await canvasPixel(page, 400, 240))).toBeFalsy();
+  expect(await debug(page)).toMatch(/step=3/);
+  await page.evaluate(() => {
+    const c = document.getElementById('canvas');
+    c.dispatchEvent(new PointerEvent('pointerup', {
+      bubbles: true, cancelable: true, pointerType: 'pen', pointerId: 7,
+      clientX: 420, clientY: 240, buttons: 0, button: 0, pressure: 0,
+    }));
+  });
+  await page.waitForFunction(() => /step=4/.test(Module.UTF8ToString(Module._sketch_debug())));
+  expect(await debug(page)).toMatch(/brush=1/);
+});
+
+test('replaying the tour after Skip keeps the brush chosen afterwards', async ({page}) => {
+  await ready(page);
+  await reachEraseTourStep(page);
+  await page.waitForFunction(() => {
+    const text = Module.UTF8ToString(Module._sketch_debug_layout());
+    const skip = text.match(/tourskip=([0-9.]+),([0-9.]+)/);
+    return skip && +skip[2] > 700;
+  });
+  let lay = await layout(page);
+  await page.mouse.click(lay.tourskip.x + lay.tourskip.w * 0.5, lay.tourskip.y + lay.tourskip.h * 0.5);
+  await page.mouse.move(300, 200);
+  await page.waitForFunction(() => /tour=0/.test(Module.UTF8ToString(Module._sketch_debug())));
+  await clickBrush(page, 2);
+  lay = await layout(page);
+  await page.mouse.click(lay.more.x + 22, lay.more.y + 22);
+  await page.waitForFunction(() => Module.UTF8ToString(Module._sketch_debug_layout()).includes('showtour='));
+  lay = await layout(page);
+  await page.mouse.click(lay.showtour.x + 40, lay.showtour.y + 22);
+  await page.mouse.move(300, 200);
+  await page.waitForFunction(() => /tour=1/.test(Module.UTF8ToString(Module._sketch_debug())));
+  expect(await debug(page)).toMatch(/brush=2/);
+});
+
 test('a quick gallery flick does not press Open, and a second touch does not steal the drag', async ({page}) => {
   await openGalleryWithDrawings(page, 4);
   await page.setViewportSize({width: 390, height: 844});
